@@ -43,7 +43,7 @@ class ViewerBehaviorTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(app.S["dc"], [])
-        self.assertIn("No detail columns selected.", response.text)
+        self.assertIn("No detail columns selected", response.text)
 
     def test_detail_columns_show_only_selected_values(self):
         app.S["sel"] = 2
