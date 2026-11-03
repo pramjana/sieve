@@ -68,7 +68,7 @@ class SavedViewsTests(unittest.TestCase):
         self.assertEqual(entry["flt"], {"Category": ["fruit"]})
         self.assertEqual(entry["ft"], {"Name": "al"})
         self.assertEqual(entry["search"], "red")
-        self.assertIn("saved", response.text)
+        self.assertIn("Saved", response.text)
         self.assertIn("Forget", response.text)
 
     def test_save_without_file_is_noop(self):

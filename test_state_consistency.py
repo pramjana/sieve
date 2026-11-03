@@ -41,7 +41,7 @@ class StateConsistencyTests(unittest.TestCase):
         self.assertIsNone(app.S["sel"])
         # Response must carry an OOB #detail fragment showing the empty state
         self.assertIn('id="detail"', response.text)
-        self.assertIn("Select a Row", response.text)
+        self.assertIn("No row selected", response.text)
 
     def test_apply_oob_keeps_detail_when_selection_survives(self):
         app.S["sel"] = 0  # "Alpha" — note "red apple" matches the search
@@ -219,7 +219,7 @@ class StateConsistencyTests(unittest.TestCase):
 
     # ── /clear-error keeps a loaded file ───────────────────────────────
     def test_clear_error_keeps_loaded_file(self):
-        app.S["error"] = "Unsupported file type. Upload .xlsx, .xls, or .csv."
+        app.S["error"] = "Unsupported file type — upload .xlsx, .xls, or .csv"
         response = self.client.post("/clear-error", headers=self.htmx)
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(app.S["error"])

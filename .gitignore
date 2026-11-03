@@ -15,6 +15,8 @@
 .pi/npm/
 
 # Project hygiene
+.venv/
+venv/
 .sesskey
 saved_views.json
 __pycache__/

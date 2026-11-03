@@ -18,13 +18,12 @@ rows as CSV or Excel. One Python file, FastHTML + HTMX + pandas.
 ## Run it
 
 ```bash
-conda create -n fhtml python=3.11 -y
-conda activate fhtml
-pip install -r requirements.txt
-python app.py
+uv venv .venv --python 3.11
+uv pip install -p .venv/bin/python -r requirements.txt
+.venv/bin/python app.py
 ```
 
-Then open http://localhost:8765.
+Then open http://localhost:8766.
 
 ## Good to know
 

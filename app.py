@@ -1,5 +1,5 @@
 """
-Sieve — slice and dice spreadsheets: dark glass-morphism UI, FastHTML + HTMX, pandas.
+Sieve — slice and dice spreadsheets: FastHTML + HTMX, pandas.
 Upload → filter → browse → inspect → export.
 """
 
@@ -12,13 +12,12 @@ import time
 from urllib.parse import quote
 
 import pandas as pd
+from fasthtml.svg import Circle, Path as SvgPath
 from fasthtml.common import (
     FastHTML, Style, Script, File, StaticFiles, Request,
     A, Button, Details, Div, Form, H2, H4, Input,
     Label, Option, P, Select, Span, Summary, Svg,
 )
-from pathlib import Path  # used for upload filename suffix only
-from fasthtml.svg import Circle, Path as SvgPath  # NOT fasthtml.common.Path — that's pathlib.Path!
 
 # ═══════════════════════════════════════════════════════════════════════════
 # CSS
@@ -26,260 +25,332 @@ from fasthtml.svg import Circle, Path as SvgPath  # NOT fasthtml.common.Path —
 
 CSS = r"""
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-/* Four palettes, two design languages. "Ink" (dark, the CSS default) and
-   "Paper" (light) share flat panels, hairline rules, antique-brass accent,
-   serif headings with mono numerals. "Frost" (Apple light) and "Midnight"
-   (true-black Apple dark) use SF Pro stacks, larger radii, blue accent.
+/* Four palettes, one design language: a ledger. "Ink" (dark, the CSS default)
+   and "Paper" (light) are warm graphite with an antique-brass accent and an
+   Iowan/Palatino ledger serif. "Frost" (Apple light) and "Midnight" (Apple
+   dark) are the same structure in a cool grey with a blue accent and SF Pro.
    Selected via [data-theme="…"] on <html> (see HEAD_JS). Every surface color
-   is a token — a theme is just a var block. */
+   is a token — a theme is just a var block. Tokens are: 4px spacing steps,
+   three text roles, one accent, hairline depth (no glow, no drop shadows on
+   panes), one ease curve. */
 :root{
-  --bg:#131519;--bg2:#181b21;--bg3:#101217;
-  --panel:#1b1e24;--panel2:#22262e;
-  --accent:#c9a45c;--accent2:#b8934a;--accent-ink:#17191e;
-  --glow:rgba(201,164,92,.14);--glow2:rgba(201,164,92,.35);
-  --border:rgba(233,229,220,.13);--border2:rgba(233,229,220,.26);
-  --hairline:rgba(233,229,220,.06);--hover:rgba(233,229,220,.05);--hover2:rgba(233,229,220,.09);
-  --field:rgba(0,0,0,.25);--cell:rgba(0,0,0,.2);--dz-bg:rgba(0,0,0,.18);
-  --txt:#d8d4ca;--txt2:#f0ece2;--dim:#9a958a;--muted:#6e6a62;
-  --danger:#e05260;--success:#5cb87f;
-  --overlay:rgba(19,21,25,.78);
-  --panel-shadow:0 1px 3px rgba(0,0,0,.35),0 8px 28px rgba(0,0,0,.3);
-  --r:6px;--rs:4px;
+  /* Surfaces: graphite, tinted warm. No shadow on panes — hairlines only. */
+  --bg:#12110f;      /* page / behind the panes */
+  --panel:#1a1917;   /* pane surface */
+  --raised:#232120;  /* input, hover surface */
+  --raised2:#2b2927; /* hover, one step up from raised */
+  --border:rgba(239,233,222,.10);   /* hairline */
+  --border2:rgba(239,233,222,.20);  /* hairline, for things that must read */
+  /* Text: exactly three roles. */
+  --txt2:#efe9de;    /* primary */
+  --txt:#b3ac9f;     /* secondary */
+  --muted:#8f887c;   /* meta, captions, icons */
+  --accent:#c9a45c;  /* the one accent: primary action, selection, a key number */
+  --accent2:#b8934a;
+  --accent-ink:#191510;
+  --sel:rgba(201,164,92,.14);       /* selection wash — same hue, low alpha */
+  --danger:#e0705e;
+  --overlay:rgba(18,17,15,.76);
+  --r:10px;--rs:6px;
   --font-ui:'Helvetica Neue',Helvetica,'Segoe UI Variable Text','Segoe UI',system-ui,Arial,sans-serif;
   --font-serif:'Iowan Old Style','Palatino Linotype',Palatino,Georgia,'Times New Roman',serif;
   --font-mono:'SF Mono','Cascadia Mono',Consolas,'Liberation Mono',Menlo,monospace;
+  --ease:cubic-bezier(.22,1,.36,1);
 }
 [data-theme="light"]{
-  --bg:#f2efe8;--bg2:#eae6dc;--bg3:#f8f6f1;
-  --panel:#fbfaf6;--panel2:#f1eee5;
-  --accent:#8a6a1f;--accent2:#6f5518;--accent-ink:#fdfcf8;
-  --glow:rgba(138,106,31,.12);--glow2:rgba(138,106,31,.3);
-  --border:rgba(28,30,34,.18);--border2:rgba(28,30,34,.38);
-  --hairline:rgba(28,30,34,.08);--hover:rgba(28,30,34,.045);--hover2:rgba(28,30,34,.07);
-  --field:#ffffff;--cell:#f5f2ea;--dz-bg:#fbfaf6;
-  --txt:#33363c;--txt2:#1c1e22;--dim:#6a6d74;--muted:#8b8e95;
-  --danger:#c02f3e;--success:#1e8a4c;
-  --overlay:rgba(242,239,232,.82);
-  --panel-shadow:0 1px 2px rgba(60,50,30,.08),0 6px 24px rgba(60,50,30,.1);
+  /* Paper: the same warm graphite, inverted. */
+  --bg:#f5f2ec;
+  --panel:#fdfbf7;
+  --raised:#f0ece3;
+  --raised2:#e7e2d7;
+  --border:rgba(31,27,22,.12);
+  --border2:rgba(31,27,22,.22);
+  --txt2:#1f1b16;
+  --txt:#5e554a;
+  --muted:#746b5f;
+  --accent:#7d601c;
+  --accent2:#6a5117;
+  --accent-ink:#fdfcf8;
+  --sel:rgba(138,106,31,.12);
+  --danger:#b4402f;
+  --overlay:rgba(245,242,236,.84);
+  --r:10px;--rs:6px;
 }
 [data-theme="frost"]{
-  --bg:#f5f5f7;--bg2:#ebebed;--bg3:#fbfbfd;
-  --panel:#ffffff;--panel2:#f5f5f7;
-  --accent:#0071e3;--accent2:#0077ed;--accent-ink:#ffffff;
-  --glow:rgba(0,113,227,.1);--glow2:rgba(0,113,227,.25);
-  --border:rgba(0,0,0,.12);--border2:rgba(0,0,0,.25);
-  --hairline:rgba(0,0,0,.06);--hover:rgba(0,0,0,.04);--hover2:rgba(0,0,0,.06);
-  --field:#ffffff;--cell:#f5f5f7;--dz-bg:#fbfbfd;
-  --txt:#33333a;--txt2:#1d1d1f;--dim:#6e6e73;--muted:#86868b;
-  --danger:#d70015;--success:#248a3d;
-  --overlay:rgba(245,245,247,.8);
-  --panel-shadow:0 1px 2px rgba(0,0,0,.06),0 8px 24px rgba(0,0,0,.08);
-  --r:12px;--rs:8px;
+  /* Frost: cool grey ramp, blue accent, SF Pro. Same ledger structure. */
+  --bg:#f2f3f5;
+  --panel:#ffffff;
+  --raised:#f2f3f5;
+  --raised2:#e8eaee;
+  --border:rgba(20,22,26,.10);
+  --border2:rgba(20,22,26,.20);
+  --txt2:#1b1d21;
+  --txt:#5c6068;
+  --muted:#6e737c;
+  --accent:#0a57ae;
+  --accent2:#094c98;
+  --accent-ink:#ffffff;
+  --sel:rgba(11,98,196,.10);
+  --danger:#b4322b;
+  --overlay:rgba(242,243,245,.84);
+  --r:10px;--rs:6px;
   --font-ui:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter','Helvetica Neue',system-ui,sans-serif;
   --font-serif:-apple-system,BlinkMacSystemFont,'SF Pro Display','Inter','Helvetica Neue',system-ui,sans-serif;
 }
 [data-theme="midnight"]{
-  --bg:#000000;--bg2:#0b0b0d;--bg3:#000000;
-  --panel:#1c1c1e;--panel2:#2c2c2e;
-  --accent:#0a84ff;--accent2:#409cff;--accent-ink:#ffffff;
-  --glow:rgba(10,132,255,.14);--glow2:rgba(10,132,255,.3);
-  --border:rgba(255,255,255,.14);--border2:rgba(255,255,255,.28);
-  --hairline:rgba(255,255,255,.07);--hover:rgba(255,255,255,.05);--hover2:rgba(255,255,255,.08);
-  --field:rgba(255,255,255,.08);--cell:rgba(255,255,255,.04);--dz-bg:rgba(255,255,255,.05);
-  --txt:#d1d1d6;--txt2:#f5f5f7;--dim:#98989d;--muted:#6c6c72;
-  --danger:#ff453a;--success:#30d158;
-  --overlay:rgba(0,0,0,.72);
-  --panel-shadow:0 1px 3px rgba(0,0,0,.5),0 8px 28px rgba(0,0,0,.45);
-  --r:12px;--rs:8px;
+  /* Midnight: true black page, cool graphite panes, blue accent. */
+  --bg:#000000;
+  --panel:#161719;
+  --raised:#222326;
+  --raised2:#2c2e32;
+  --border:rgba(245,247,250,.10);
+  --border2:rgba(245,247,250,.20);
+  --txt2:#f5f7fa;
+  --txt:#a9adb4;
+  --muted:#82878f;
+  --accent:#4d93e2;
+  --accent2:#63a3ea;
+  --accent-ink:#06121f;
+  --sel:rgba(77,147,226,.16);
+  --danger:#e5705f;
+  --overlay:rgba(0,0,0,.76);
+  --r:10px;--rs:6px;
   --font-ui:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter','Helvetica Neue',system-ui,sans-serif;
   --font-serif:-apple-system,BlinkMacSystemFont,'SF Pro Display','Inter','Helvetica Neue',system-ui,sans-serif;
 }
 html,body{height:100%;width:100%;font-family:var(--font-ui);
-  background:var(--bg);color:var(--txt);font-size:13.5px;line-height:1.5;
+  background:var(--bg);color:var(--txt);font-size:13px;line-height:1.5;
   font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
 
-/* Layout */
-.app{display:flex;height:100vh;padding:0 10px}
+/* Layout. Panes sit on the page with a 16px edge; the resize handles take the
+   place of the gap between them. Depth is a hairline, never a drop shadow. */
+.app{display:flex;height:100vh;padding:16px}
 .pnl{display:flex;flex-direction:column;overflow:hidden;background:var(--panel);
-  border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--panel-shadow);
-  min-width:180px}
-.rh{width:6px;flex-shrink:0;cursor:col-resize;display:flex;align-items:center;justify-content:center;
-  transition:background .15s}
-.rh:hover,.rh.drag{background:var(--accent)}
-.rh::after{content:"";width:2px;height:24px;border-radius:1px;background:var(--border)}
+  border:1px solid var(--border);border-radius:var(--r);min-width:240px}
+.rh{width:12px;flex-shrink:0;cursor:col-resize;display:flex;align-items:center;
+  justify-content:center}
+.rh::after{content:"";width:2px;height:24px;border-radius:1px;background:var(--border2);
+  transition:background 140ms var(--ease)}
 .rh:hover::after,.rh.drag::after{background:var(--accent)}
-
-/* Resize handles */
-.rsz{width:6px;cursor:col-resize;display:flex;align-items:center;justify-content:center;
-  flex-shrink:0;transition:background .15s}
-.rsz:hover,.rsz.on{background:var(--accent)}
-.rsz-i{width:2px;height:32px;border-radius:1px;background:var(--border2);transition:background .15s}
-.rsz:hover .rsz-i,.rsz.on .rsz-i{background:var(--accent);height:48px}
-.pnh{padding:14px 16px;border-bottom:1px solid var(--border);flex-shrink:0;position:relative}
-.pnb{flex:1;overflow-y:auto;padding:12px}
-.pnb::-webkit-scrollbar{width:5px}
+.pnh{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  height:56px;padding:0 16px;border-bottom:1px solid var(--border);
+  flex-shrink:0;position:relative}
+.pnb{flex:1;overflow-y:auto;padding:16px}
+.pnb::-webkit-scrollbar{width:8px}
 .pnb::-webkit-scrollbar-track{background:0 0}
-.pnb::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
-.pnb::-webkit-scrollbar-thumb:hover{background:var(--border2)}
+.pnb::-webkit-scrollbar-thumb{background:var(--border2);border-radius:4px}
 
-/* Sidebar */
+/* Sidebar head */
 .stitle{font-family:var(--font-serif);font-size:17px;font-weight:600;
-  color:var(--txt2);letter-spacing:.01em}
-.stitle::after{content:"";display:block;width:26px;height:2px;
-  background:var(--accent);margin-top:5px;border-radius:1px}
-.ssub{font-family:var(--font-mono);font-size:10px;color:var(--muted);margin-top:4px}
-.theme-btn{position:absolute;top:12px;right:12px;padding:3px 9px;
-  border:1px solid var(--border);border-radius:var(--rs);background:transparent;
-  color:var(--dim);font-family:var(--font-ui);font-size:10px;letter-spacing:.04em;
-  cursor:pointer;transition:all .15s}
-.theme-btn:hover,.theme-btn:focus-visible{border-color:var(--accent);color:var(--txt2)}
-.tpop{position:absolute;top:38px;right:10px;z-index:60;display:none;min-width:168px;
+  color:var(--txt2);line-height:1.2}
+.ssub{font-family:var(--font-mono);font-size:11px;color:var(--muted);margin-top:2px}
+.ptitle{font-size:13px;font-weight:500;color:var(--txt2)}
+.theme-btn{width:32px;height:32px;display:inline-flex;align-items:center;
+  justify-content:center;padding:0;border:1px solid var(--border);
+  border-radius:var(--rs);background:transparent;color:var(--muted);
+  cursor:pointer;transition:border-color 140ms var(--ease),color 140ms var(--ease)}
+.theme-btn:hover,.theme-btn:focus-visible{border-color:var(--border2);color:var(--txt2)}
+.tpop{position:absolute;top:48px;right:8px;z-index:60;display:none;min-width:176px;
   background:var(--panel);border:1px solid var(--border);border-radius:var(--r);
-  box-shadow:var(--panel-shadow);padding:4px}
+  padding:4px}
 .tpop.open{display:block}
-.tpop-h{font-size:10px;text-transform:uppercase;letter-spacing:.08em;
-  color:var(--muted);padding:6px 10px 4px}
-.topt{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--rs);
-  cursor:pointer;font-size:12px;color:var(--txt)}
-.topt:hover{background:var(--hover)}
+.tpop-h{font-size:11px;color:var(--muted);padding:8px 8px 4px}
+.topt{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;
+  border-radius:var(--rs);cursor:pointer;font-size:12px;color:var(--txt)}
+.topt:hover{background:var(--raised2)}
 .topt.on{color:var(--txt2)}
+.topt:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
 .tsw{width:14px;height:14px;border-radius:50%;border:1px solid var(--border2);flex-shrink:0}
-.tck{margin-left:auto;visibility:hidden;color:var(--accent);font-weight:600}
+.tck{margin-left:auto;visibility:hidden;color:var(--accent)}
 .topt.on .tck{visibility:visible}
-.sect{margin-bottom:14px}
-.slbl{display:block;font-size:10px;font-weight:600;text-transform:uppercase;
-  letter-spacing:.09em;color:var(--muted);margin-bottom:5px}
+
+/* Sections. A label sits 8px above its own block, blocks 24px apart. */
+.sect{margin-bottom:24px}
+.slbl{display:block;font-size:11px;font-weight:500;color:var(--muted);
+  margin-bottom:8px}
+/* Quiet actions in a row: secondary buttons only. The one filled button per
+   screen is Upload, before a file is loaded. */
+.sect-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;
+  margin-bottom:8px}
+.sig-dim{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.mono-meta{font-family:var(--font-mono);font-size:11px;color:var(--muted);
+  margin-top:8px;word-break:break-all;line-height:1.4}
+.restored{font-size:11px;color:var(--accent);margin-bottom:4px}
 
 /* Upload */
 .dz{border:1px dashed var(--border2);border-radius:var(--r);padding:20px 12px;
-  text-align:center;cursor:pointer;transition:all .2s;background:var(--dz-bg)}
-.dz:hover,.dz.on{border-color:var(--accent);background:var(--glow)}
-.dz-i{font-size:32px;display:block;margin-bottom:4px}
-.dz-t{font-size:12px;color:var(--dim)}
-.dz-f{font-size:11px;color:var(--accent);margin-top:6px;word-break:break-all}
+  text-align:center;cursor:pointer;transition:border-color 140ms var(--ease),
+  background-color 140ms var(--ease)}
+.dz:hover,.dz.on{border-color:var(--accent);background:var(--raised2)}
+/* Loaded and error states are informational — no pointer affordance. */
+.dz.static{border-style:solid;cursor:default}
+.dz.static:hover{border-color:var(--border2);background:transparent}
+.dz-ic{color:var(--muted);display:flex;justify-content:center;margin-bottom:8px}
+.dz-actions{display:flex;gap:4px;align-items:center;justify-content:center;margin-top:8px}
+.err{color:var(--danger)}
+.dz-t{font-size:12px;color:var(--txt);line-height:1.4}
+.dz-f{font-size:12px;color:var(--txt2);margin-top:4px;word-break:break-all;
+  font-family:var(--font-mono)}
 
 /* Buttons */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;
-  padding:7px 12px;border:1px solid var(--border);border-radius:var(--rs);
-  background:var(--glass2);color:var(--txt);font-size:12px;font-weight:500;
-  cursor:pointer;transition:all .15s;text-decoration:none;font-family:inherit}
-.btn:hover{background:var(--hover2);border-color:var(--border2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:32px;padding:0 12px;border:1px solid var(--border);border-radius:var(--rs);
+  background:var(--raised);color:var(--txt2);font-size:12px;font-weight:500;
+  cursor:pointer;text-decoration:none;font-family:inherit;
+  transition:background-color 140ms var(--ease),border-color 140ms var(--ease),
+  color 140ms var(--ease)}
+.btn:hover{background:var(--raised2);border-color:var(--border2)}
+.btn:active{transform:scale(.98)}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .bp{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .bp:hover{background:var(--accent2);border-color:var(--accent2)}
-.bxs{padding:2px 8px;font-size:10px}
-.bc{border-color:var(--border);color:var(--danger)}
-.bc:hover{background:var(--hover2);border-color:var(--danger)}
+.bxs{height:24px;padding:0 8px;font-size:11px}
+.bc{background:transparent;border-color:var(--border);color:var(--danger)}
+.bc:hover{background:var(--raised2);border-color:var(--danger)}
 
 /* Inputs */
-input[type="text"],input[type="search"],select{width:100%;padding:7px 10px;
+input[type="text"],input[type="search"],select{width:100%;height:32px;padding:0 12px;
   border:1px solid var(--border);border-radius:var(--rs);
-  background:var(--field);color:var(--txt);font-size:12px;
-  font-family:inherit;outline:none;transition:border-color .15s,box-shadow .15s}
-input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--glow)}
+  background:var(--raised);color:var(--txt2);font-size:12px;
+  font-family:inherit;outline:none;transition:border-color 140ms var(--ease)}
+input[type="text"]:focus,input[type="search"]:focus,select:focus{border-color:var(--accent)}
+input::placeholder{color:var(--muted)}
 select{cursor:pointer}
-select option{background:var(--panel);color:var(--txt)}
+select option{background:var(--panel);color:var(--txt2)}
 
-/* Sheet tabs */
-.stabs{display:flex;flex-wrap:wrap;gap:3px}
-.stab{padding:5px 10px;border-radius:var(--rs);border:1px solid var(--border);
-  background:0 0;color:var(--dim);font-size:11px;font-family:inherit;cursor:pointer;transition:all .15s}
-.stab:hover{border-color:var(--accent);color:var(--txt)}
-.stab.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+/* Sheet tabs. Selected = surface step + hairline, so the accent stays on the
+   actions. */
+.stabs{display:flex;flex-wrap:wrap;gap:4px}
+.stab{height:28px;padding:0 12px;border-radius:var(--rs);border:1px solid var(--border);
+  background:transparent;color:var(--txt);font-size:11px;font-family:inherit;
+  cursor:pointer;transition:background-color 140ms var(--ease),
+  border-color 140ms var(--ease),color 140ms var(--ease)}
+.stab:hover{background:var(--raised2);color:var(--txt2)}
+.stab.on{background:var(--raised2);border-color:var(--border2);color:var(--txt2)}
+.stab:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
-/* Row cards */
-.rcard{padding:10px 12px;border-radius:var(--rs);border:1px solid transparent;
-  cursor:pointer;transition:all .12s;margin-bottom:3px}
-.rcard:hover{background:var(--hover);border-color:var(--border)}
-.rcard.sel{background:var(--glow);border-color:var(--accent)}
-.rcard:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.rcard{content-visibility:auto;contain-intrinsic-size:auto 64px}
+/* Ledger rows. The signature: one mono record-number gutter, right-aligned,
+   identical in every row. */
+.rlist{display:flex;flex-direction:column;gap:2px}
+.rcard{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;
+  align-items:baseline;padding:8px 12px;border-radius:var(--rs);
+  border:1px solid transparent;cursor:pointer;
+  transition:background-color 120ms var(--ease),border-color 120ms var(--ease);
+  content-visibility:auto;contain-intrinsic-size:auto 52px}
+.rcard:hover{background:var(--raised2)}
+.rcard.sel{background:var(--sel);border-color:var(--accent)}
+.rcard:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.rno{font-family:var(--font-mono);font-size:11px;color:var(--muted);
+  text-align:right;grid-row:span 2;align-self:start}
 .rtitle{font-family:var(--font-serif);font-size:14px;font-weight:600;color:var(--txt2);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rsub{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ridx{font-family:var(--font-mono);font-size:9px;color:var(--muted);margin-top:1px}
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35}
+.rsub{font-size:12px;color:var(--txt);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;line-height:1.4}
 
-/* Detail grid */
-.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.dcell{padding:8px 10px;border-radius:var(--rs);background:var(--cell);
+/* Detail grid: the field ledger. The record number repeats here, in the same
+   mono gutter, so a row stays identifiable once it is open. */
+.dhead-row{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+.dno{font-family:var(--font-mono);font-size:12px;color:var(--muted);
+  min-width:32px;text-align:right}
+.dtitle{font-family:var(--font-serif);font-size:15px;font-weight:600;
+  color:var(--txt2);line-height:1.3}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dcell{padding:8px 12px;border-radius:var(--rs);background:transparent;
   border:1px solid var(--border)}
-.dcell .lbl{font-size:9px;font-weight:600;text-transform:uppercase;
-  letter-spacing:.09em;color:var(--muted);margin-bottom:3px}
-.dcell .val{font-family:var(--font-mono);font-size:11.5px;word-break:break-word;
-  color:var(--txt2);line-height:1.5}
+.dcell .lbl{font-size:11px;color:var(--muted);margin-bottom:4px;line-height:1.3}
+.dcell .val{font-family:var(--font-mono);font-size:12px;word-break:break-word;
+  color:var(--txt2);line-height:1.5;min-height:18px}
 .dcell .val:empty::before{content:"\2014";color:var(--muted)}
-.dhead{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.copy-btn{padding:1px 5px;border:1px solid var(--border);border-radius:3px;
-  background:transparent;color:var(--dim);font:inherit;font-size:9px;cursor:pointer}
-.copy-btn:hover,.copy-btn:focus-visible{border-color:var(--accent);color:var(--txt)}
+.dhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.copy-btn{height:20px;padding:0 6px;border:1px solid var(--border);border-radius:4px;
+  background:transparent;color:var(--muted);font-family:inherit;font-size:11px;
+  cursor:pointer;transition:border-color 120ms var(--ease),color 120ms var(--ease)}
+.copy-btn:hover,.copy-btn:focus-visible{border-color:var(--border2);color:var(--txt2)}
 
 /* Chips */
-.fgrp{margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--hairline);
-  content-visibility:auto;contain-intrinsic-size:auto 42px}
+.fgrp{margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--border);
+  content-visibility:auto;contain-intrinsic-size:auto 40px}
 .fgrp summary{list-style:none;cursor:pointer;display:flex;align-items:center;
-  justify-content:space-between;gap:6px}
+  justify-content:space-between;gap:8px;min-height:24px}
 .fgrp summary::-webkit-details-marker{display:none}
 .fgrp summary:hover .fgrp-t{color:var(--txt2)}
-.fgrp-on{color:var(--accent);font-size:10px;font-weight:600;white-space:nowrap}
-.fgrp-body{padding-top:6px}
-.fgrp-t{font-size:10.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;
-  color:var(--dim);margin-bottom:4px}
+.fgrp summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.fgrp-on{color:var(--accent);font-size:11px;white-space:nowrap;font-family:var(--font-mono)}
+.fgrp-body{padding-top:8px}
+.fgrp-t{font-size:12px;font-weight:500;color:var(--txt);line-height:1.3}
 /* Chip scroll boxes (Detail/Filter Columns pickers, filter groups).
    .tall (many chips) gets a roomier default height and a JS drag handle
    (.fchips-h, see resize grip JS) — native resize grips are too fiddly. */
-.fchips{display:flex;flex-wrap:wrap;gap:3px;overflow-y:auto;max-height:60vh}
+.fchips{display:flex;flex-wrap:wrap;gap:4px;overflow-y:auto;max-height:60vh}
 .fchips.tall{height:180px;min-height:48px}
-.fchips-h{height:10px;margin:2px 0 4px;cursor:row-resize;display:flex;
-  align-items:center;justify-content:center;flex-shrink:0;border-radius:3px}
-.fchips-h::after{content:"";width:28px;height:3px;border-radius:2px;background:var(--border2)}
+.fchips-h{height:12px;margin:2px 0 4px;cursor:row-resize;display:flex;
+  align-items:center;justify-content:center;flex-shrink:0;border-radius:4px}
+.fchips-h::after{content:"";width:24px;height:2px;border-radius:1px;background:var(--border2);
+  transition:background 140ms var(--ease)}
 .fchips-h:hover::after,.fchips-h.drag::after{background:var(--accent)}
-.chip{display:inline-flex;align-items:center;gap:2px;padding:2px 7px;
-  border-radius:3px;border:1px solid var(--border);font-family:var(--font-mono);font-size:10px;
-  cursor:pointer;transition:all .12s;background:0 0;color:var(--dim);user-select:none}
-.chip:hover{border-color:var(--accent);color:var(--txt)}
-.chip.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.chip{display:inline-flex;align-items:center;height:24px;padding:0 8px;
+  border-radius:var(--rs);border:1px solid var(--border);font-family:var(--font-mono);
+  font-size:11px;cursor:pointer;background:transparent;color:var(--txt);
+  user-select:none;transition:background-color 120ms var(--ease),
+  border-color 120ms var(--ease),color 120ms var(--ease)}
+.chip:hover{background:var(--raised2);color:var(--txt2)}
+.chip.on{background:var(--sel);border-color:var(--accent);color:var(--txt2)}
 .chip input{display:none}
-.colf-more{font-size:10px;color:var(--muted);padding:4px 2px 2px;
-  align-items:center;gap:6px;flex-wrap:wrap;display:none}
+.colf-more{font-size:11px;color:var(--muted);padding:8px 0 0;
+  align-items:center;gap:8px;flex-wrap:wrap;display:none}
 .colf-more.on{display:flex}
 .cf-hide{display:none!important}
 
 /* Result bar */
-.rbar{display:flex;align-items:center;justify-content:space-between;
-  font-family:var(--font-mono);font-size:10px;color:var(--muted);padding:6px 14px;
-  border-bottom:1px solid var(--hairline);flex-shrink:0}
-.rbar span{display:flex;align-items:center;gap:4px}
+.rbar{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  font-family:var(--font-mono);font-size:11px;color:var(--muted);
+  padding:0 16px;height:56px;
+  border-bottom:1px solid var(--border);flex-shrink:0}
+.rbar .count{color:var(--txt2)}
+.rbar span{display:flex;align-items:center;gap:6px;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-/* Welcome/empty */
+/* Welcome / empty states */
 .welcome{display:flex;flex-direction:column;align-items:center;justify-content:center;
-  height:100%;text-align:center;color:var(--dim)}
-.welcome .ic{font-size:48px;margin-bottom:12px;opacity:.85}
-.welcome h2{font-family:var(--font-serif);font-size:18px;font-weight:600;color:var(--txt2);margin-bottom:6px}
-.welcome p{font-size:12px;max-width:260px;line-height:1.6}
-.empty{text-align:center;padding:24px;color:var(--muted);font-size:12px}
+  height:100%;text-align:center;color:var(--muted)}
+.welcome .ic{color:var(--muted);margin-bottom:16px}
+.welcome h2{font-family:var(--font-serif);font-size:16px;font-weight:600;
+  color:var(--txt2);margin-bottom:4px}
+.welcome p{font-size:12px;max-width:240px;line-height:1.5}
+.empty{text-align:center;padding:24px 16px;color:var(--muted);font-size:12px;
+  line-height:1.5}
 
-/* Animations */
-@keyframes fadeIn{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
+/* One entrance, for swapped-in content only. */
+@keyframes rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
-.htmx-added{animation:fadeIn .15s ease}
+.htmx-added{animation:rise 160ms var(--ease)}
 
-/* Loading indicator */
+/* Loading, for heavyweight requests only (upload, sheet switch, close). */
 .loading-overlay{
-  position:fixed;top:0;left:0;right:0;bottom:0;
-  background:var(--overlay);backdrop-filter:blur(4px);
+  position:fixed;inset:0;background:var(--overlay);
   display:flex;align-items:center;justify-content:center;
-  z-index:9999;opacity:0;transition:opacity 0.2s;pointer-events:none;
+  z-index:9999;opacity:0;visibility:hidden;
+  transition:opacity 160ms var(--ease),visibility 160ms var(--ease);
+  pointer-events:none;
 }
-.loading-overlay.active{opacity:1;pointer-events:auto}
-.loading-spinner{
-  width:40px;height:40px;border:3px solid var(--border);
+.loading-overlay.active{opacity:1;visibility:visible;pointer-events:auto}
+.loading-spinner{width:24px;height:24px;display:flex;align-items:center;justify-content:center}
+.loading-spinner::after{
+  content:"";width:20px;height:20px;border:2px solid var(--border2);
   border-top-color:var(--accent);border-radius:50%;
-  animation:spin 0.8s linear infinite;
+  animation:spin 700ms linear infinite;
 }
 
 /* Util */
-.mt4{margin-top:4px}.mt6{margin-top:6px}.mb4{margin-bottom:4px}
-.wf{width:100%}.flex{display:flex}.g2{gap:2px}.g4{gap:4px}
-.hidden{display:none!important}
+.mt6{margin-top:6px}.mt8{margin-top:8px}
+.wf{width:100%}
+.mb4{margin-bottom:4px}
+
+/* Respect the OS setting: no entrance, no spinner rotation. */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;
+    transition-duration:1ms!important}
+}
 """
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -318,8 +389,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', ev => {
     const card = ev.target.closest('.rcard');
     if (!card) return;
-    document.querySelectorAll('.rcard.sel').forEach(c => c.classList.remove('sel'));
+    document.querySelectorAll('.rcard.sel').forEach(c => {
+      c.classList.remove('sel');
+      c.setAttribute('aria-pressed', 'false');
+    });
     card.classList.add('sel');
+    card.setAttribute('aria-pressed', 'true');
   });
 
   // Keep chip styling in sync with native checkbox changes. Filter groups
@@ -376,11 +451,11 @@ document.addEventListener('DOMContentLoaded', () => {
     foot.innerHTML = '';
     foot.classList.toggle('on', shown < total);
     if (shown >= total) return;
-    foot.append(`Showing ${shown} of ${total} — `);
+    foot.append(`${shown} of ${total} filters shown`);
     const b = document.createElement('button');
     b.className = 'btn bxs'; b.type = 'button';
     b.dataset.cfmore = '';
-    b.textContent = 'show more';
+    b.textContent = 'Show more';
     foot.append(b);
   };
   document.addEventListener('input', ev => {
@@ -420,10 +495,18 @@ document.addEventListener('DOMContentLoaded', () => {
   // localStorage; popover opens from the gear button. All handlers are
   // delegated so they survive full #app swaps. Open/close is class-based
   // (htmx re-clones inline styles after swaps).
-  const closePop = () => { const p = document.getElementById('theme-pop'); if (p) p.classList.remove('open'); };
+  const closePop = () => {
+    const p = document.getElementById('theme-pop');
+    if (p) p.classList.remove('open');
+    document.getElementById('settings-btn')?.setAttribute('aria-expanded', 'false');
+  };
   const syncThemeOpts = () => {
     const t = document.documentElement.dataset.theme;
-    document.querySelectorAll('[data-theme-opt]').forEach(o => o.classList.toggle('on', o.dataset.themeOpt === t));
+    document.querySelectorAll('[data-theme-opt]').forEach(o => {
+      const on = o.dataset.themeOpt === t;
+      o.classList.toggle('on', on);
+      o.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
   };
   function setTheme(t) {
     document.documentElement.dataset.theme = t;
@@ -433,14 +516,30 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('click', ev => {
     if (ev.target.closest('#settings-btn')) {
       const p = document.getElementById('theme-pop');
-      if (p) { const was = p.classList.contains('open'); closePop(); syncThemeOpts(); if (!was) p.classList.add('open'); }
+      if (p) {
+        const was = p.classList.contains('open');
+        closePop(); syncThemeOpts();
+        if (!was) {
+          p.classList.add('open');
+          document.getElementById('settings-btn')?.setAttribute('aria-expanded', 'true');
+        }
+      }
       return;
     }
     const o = ev.target.closest('[data-theme-opt]');
     if (o) { setTheme(o.dataset.themeOpt); closePop(); return; }
     if (!ev.target.closest('#theme-pop')) closePop();
   });
-  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closePop(); });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') { closePop(); return; }
+    // The popover rows are focusable; Enter/Space picks one.
+    if (ev.key !== 'Enter' && ev.key !== ' ') return;
+    const o = ev.target.closest?.('[data-theme-opt]');
+    if (!o) return;
+    ev.preventDefault();
+    setTheme(o.dataset.themeOpt);
+    closePop();
+  });
   document.body.addEventListener('htmx:afterSwap', syncThemeOpts);
   syncThemeOpts();
 
@@ -487,7 +586,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Loading indicator
   const overlay = document.createElement('div');
   overlay.className = 'loading-overlay';
-  overlay.innerHTML = '<div class="loading-spinner"></div>';
+  overlay.innerHTML = '<div class="loading-spinner" role="status" aria-label="Loading"></div>';
   document.body.appendChild(overlay);
   
   // Only heavyweight requests (upload, sheet switch, close) deserve a modal
@@ -536,13 +635,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (drag.h.id === 'rh1') {
       // Drag right → left wider; the middle pane absorbs the delta so the
       // total width stays constant.
-      const nw = Math.max(180, Math.min(drag.lw + drag.mw - 180, drag.lw + dx));
+      const nw = Math.max(240, Math.min(drag.lw + drag.mw - 240, drag.lw + dx));
       p.left.style.flex = `0 0 ${nw}px`;
       p.mid.style.flex = `0 0 ${drag.lw + drag.mw - nw}px`;
     } else {
       // rh2 sits at the right pane's LEFT edge: dragging right must SHRINK
       // the right pane (rw - dx). The middle pane absorbs the delta.
-      const nw = Math.max(180, Math.min(drag.rw + drag.mw - 180, drag.rw - dx));
+      const nw = Math.max(240, Math.min(drag.rw + drag.mw - 240, drag.rw - dx));
       p.right.style.flex = `0 0 ${nw}px`;
       p.mid.style.flex = `0 0 ${drag.rw + drag.mw - nw}px`;
     }
@@ -618,7 +717,7 @@ from starlette.responses import RedirectResponse, Response  # noqa: E402
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 def _host_name(h):
-    """Strip port from a Host header value; handles [::1]:8765."""
+    """Strip port from a Host header value; handles [::1]:8766."""
     if h.startswith("["):
         return h[1:h.index("]")] if "]" in h else h[1:]
     return h.rsplit(":", 1)[0] if ":" in h else h
@@ -703,7 +802,7 @@ MAX_FILE_SIZE = 100 * 1024 * 1024  # 100MB
 DC_DEFAULT = 10  # detail columns auto-selected on load; user can add more
 # Shared by layout() and every #col-filters rebuild (OOB/swap), or the
 # rebuilt pane loses its flex sizing.
-FILTERS_STYLE = "overflow-y:auto;flex:1;padding-top:6px;"
+FILTERS_STYLE = "overflow-y:auto;flex:1;"
 FC_DEFAULT = 10  # filterable columns auto-selected on load; user picks via picker
 # Per-file/sheet saved views (explicit Save, auto-restore on upload/sheet).
 # Module constant so tests can redirect it. Structure:
@@ -829,45 +928,102 @@ def filt():
 # ═══════════════════════════════════════════════════════════════════════════
 
 def sect(lbl, *ch):
-    return Div(Label(lbl, cls="slbl"), *ch, cls="sect")
+    return Div(Span(lbl, cls="slbl"), *ch, cls="sect")
+
+
+# ── Icons ─────────────────────────────────────────────────────────────────
+# lucide (MIT), built from the same SVG elements the old gear icon used:
+# one box (20px), one stroke (1.5), colour from the text role.
+def _svg(*children, size):
+    return Svg(*children, viewBox="0 0 24 24", width=str(size), height=str(size),
+               fill="none", stroke="currentColor", stroke_width="1.5",
+               stroke_linecap="round", stroke_linejoin="round", aria_hidden="true")
+
+def _file(size):
+    # lucide "file"
+    return _svg(SvgPath(d="M14 3v4a1 1 0 0 0 1 1h4"),
+                SvgPath(d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2Z"),
+                size=size)
+
+def _upload(size):
+    # lucide "upload"
+    return _svg(SvgPath(d="M12 15V4"), SvgPath(d="m7 9 5-5 5 5"),
+                SvgPath(d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"), size=size)
+
+def _alert(size):
+    # lucide "alert-triangle"
+    return _svg(SvgPath(d="M10.3 3.9 2.4 17a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3"
+                        "L13.7 3.9a2 2 0 0 0-3.4 0Z"),
+                SvgPath(d="M12 9v4"), SvgPath(d="M12 17h.01"), size=size)
+
+def _table(size):
+    # lucide "table"
+    return _svg(SvgPath(d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6"
+                        "a2 2 0 0 1 2-2Z"),
+                SvgPath(d="M3 10h18"), SvgPath(d="M9 10v10"), size=size)
+
+def _settings(size):
+    # lucide "settings"
+    return _svg(
+        Circle(cx="12", cy="12", r="3"),
+        SvgPath(d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0"
+                  "l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2"
+                  " 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06"
+                  "a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65"
+                  " 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9"
+                  "a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06"
+                  "a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2"
+                  " 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83"
+                  " 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1"
+                  "H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z"),
+        size=size)
+
+_ICONS = {"file": _file, "upload": _upload, "alert": _alert,
+          "table": _table, "settings": _settings}
+
+def icon(name, size=20):
+    return _ICONS[name](size)
 
 def upload():
     loaded = S["filename"] != ""
     error = S.get("error", "")
     if error:
-        buttons = [Button("Upload Another", hx_post="/close", hx_target="#app", hx_swap="outerHTML",
-                          cls="btn bxs bp mt6")]
+        buttons = [Button("Upload another", hx_post="/close", hx_target="#app", hx_swap="outerHTML",
+                          cls="btn bxs bp")]
         if S["df"] is not None:
             # A good file is still loaded — let the user dismiss the error
             # without wiping it.
-            buttons.insert(0, Button("Keep Current File", hx_post="/clear-error", hx_target="#app",
-                                     hx_swap="outerHTML", cls="btn bxs mt6"))
+            buttons.insert(0, Button("Keep current file", hx_post="/clear-error", hx_target="#app",
+                                     hx_swap="outerHTML", cls="btn bxs"))
         return sect("File", Div(
-            Span("⚠️", cls="dz-i"), P(error, cls="dz-f", style="color:var(--danger);"),
-            Div(*buttons, style="display:flex;gap:4px;justify-content:center;"),
-            style="border:1px solid var(--border);border-radius:var(--r);padding:14px;text-align:center;background:var(--dz-bg);",
+            Div(icon("alert"), cls="dz-ic err"),
+            P(error, cls="dz-f err"),
+            Div(*buttons, cls="dz-actions"),
+            cls="dz static",
         ))
     if loaded:
         return sect("File", Div(
-            Span("📂", cls="dz-i"), P(S["filename"], cls="dz-f"),
+            Div(icon("file"), cls="dz-ic"),
+            P(S["filename"], cls="dz-f"),
             Form(
                 Input(type="file", name="file", accept=".xlsx,.xls,.csv", id="fi", hidden=True),
                 Div(
                     Button("Change", type="button", data_open_file="true", cls="btn bxs"),
                     Button("Close", hx_post="/close", hx_target="#app", hx_swap="outerHTML", cls="btn bxs bc"),
-                    style="display:flex;gap:4px;margin-top:8px;",
+                    cls="dz-actions",
                 ),
                 hx_post="/upload", hx_target="#app", hx_swap="outerHTML", hx_include="#fi",
                 hx_encoding="multipart/form-data", id="upload-form",
             ),
-            style="border:1px solid var(--border);border-radius:var(--r);padding:14px;text-align:center;background:var(--dz-bg);",
+            cls="dz static",
         ))
     return sect("File",
-        Div(Span("📂", cls="dz-i"), P("Drop an Excel or CSV file or click", cls="dz-t"),
+        Div(Div(icon("upload", 20), cls="dz-ic"),
+            P("Drop an Excel or CSV file, or click to choose", cls="dz-t"),
             cls="dz", id="dropzone"),
         Form(
             Input(type="file", name="file", accept=".xlsx,.xls,.csv", id="fi", hidden=True),
-            Button("Upload", type="submit", cls="btn bp wf mt6"),
+            Button("Upload", type="submit", cls="btn bp wf mt8"),
             hx_post="/upload", hx_target="#app", hx_swap="outerHTML", hx_include="#fi",
             hx_encoding="multipart/form-data", id="upload-form",
         ),
@@ -884,13 +1040,13 @@ def sheets():
 
 def title_pick():
     if not S["cols"]: return Div()
-    return sect("Title Column",
+    return sect("Title column",
         Select(*(Option(c, value=c, selected=(c==S["tc"])) for c in S["cols"]),
                name="tc", hx_post="/cfg", hx_target="#main-wrap", hx_swap="outerHTML", hx_trigger="change"))
 
 def sub_pick():
     if not S["cols"]: return Div()
-    return sect("Subtitle Column",
+    return sect("Subtitle column",
         Select(Option("\u2014 none \u2014", value=""),
                *(Option(c, value=c, selected=(c==S["sc"])) for c in S["cols"]),
                name="sc", hx_post="/cfg", hx_target="#main-wrap", hx_swap="outerHTML", hx_trigger="change"))
@@ -900,59 +1056,52 @@ def search_box():
         return Div()
     return Form(
         sect("Search", Input(type="search", name="search",
-            placeholder="Search all columns\u2026", value=S["search"],
+            placeholder="Search all columns", value=S["search"],
             hx_post="/apply", hx_target="#main-wrap", hx_swap="outerHTML",
             hx_trigger="input changed delay:200ms")),
         id="filter-form", hx_post="/apply", hx_target="#main-wrap", hx_swap="outerHTML",
     )
 
+def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=False):
+    """Detail/Filter columns picker: chips + All/Clear + Apply. One
+    implementation, two call sites — they only differ in target and search."""
+    chosen = S.get(key, [])
+    chips = [Label(Input(type="checkbox", name=key, value=c, checked=(c in chosen)),
+                   c, cls=f"chip{' on' if c in chosen else ''}") for c in S["cols"]]
+    tall = len(S["cols"]) > 12
+    search = [Input(type="search", id="fc-search", placeholder="Search columns",
+                    autocomplete="off", aria_label="Search columns", cls="mb4")] \
+        if with_search else []
+    return Div(sect(title,
+        *search,
+        Form(
+            Div(
+                Button("All", cls="btn bxs", data_sel="", type="button"),
+                Button("Clear", cls="btn bxs", data_clear="", type="button"),
+                cls="sect-actions",
+            ),
+            Div(*chips, cls=f"fchips{' tall' if tall else ''}", id=f"{key}-chips"),
+            *( [Div(cls="fchips-h")] if tall else [] ),
+            Input(type="hidden", name=f"{key}_present", value="1"),
+            Button("Apply", cls="btn wf mt6"),
+            hx_post=hx_post, hx_target=hx_target,
+            **({"hx_swap": swap} if swap else {}),
+        ),
+    ), id=box_id)
+
 def detail_pick():
     if not S["cols"]: return Div()
-    dc = S.get("dc", [])
-    chips = [Label(Input(type="checkbox", name="dc", value=c, checked=(c in dc)),
-                         c, cls=f"chip{' on' if c in dc else ''}") for c in S["cols"]]
-    tall = len(S["cols"]) > 12
-    return Div(sect("Detail Columns",
-        Form(
-            Div(
-                Button("All", cls="btn bxs", data_sel="", type="button"),
-                Button("Clear", cls="btn bxs", data_clear="", type="button"),
-                style="display:flex;gap:3px;margin-bottom:4px;",
-            ),
-            Div(*chips, cls=f"fchips{' tall' if tall else ''}"),
-            *( [Div(cls="fchips-h")] if tall else [] ),
-            Input(type="hidden", name="dc_present", value="1"),
-            Button("Apply", cls="btn bxs bp wf mt4"),
-            hx_post="/cfg/detail-cols", hx_target="#detail",
-        ),
-    ), id="detail-pick")
+    # No swap given: htmx defaults to innerHTML, as the detail endpoint
+    # expects (its response is the pane's contents).
+    return _chip_picker("Detail columns", "dc", "detail-pick",
+                        "/cfg/detail-cols", "#detail")
 
 def filter_pick():
-    """Which columns get a filter group below — same chip/Apply pattern as
-    detail_pick. Lists ALL columns (explicit selection beats the old
-    tc/sc skip). #fc-search narrows the chips client-side."""
+    """Filter columns picker; #fc-search narrows its chips client-side."""
     if S["df"] is None or not S["cols"]: return Div()
-    fc = S.get("fc", [])
-    chips = [Label(Input(type="checkbox", name="fc", value=c, checked=(c in fc)),
-                         c, cls=f"chip{' on' if c in fc else ''}") for c in S["cols"]]
-    tall = len(S["cols"]) > 12
-    return Div(sect("Filter Columns",
-        Input(type="search", id="fc-search", placeholder="Search columns…",
-              autocomplete="off", aria_label="Filter column picker",
-              style="margin-bottom:6px;"),
-        Form(
-            Div(
-                Button("All", cls="btn bxs", data_sel="", type="button"),
-                Button("Clear", cls="btn bxs", data_clear="", type="button"),
-                style="display:flex;gap:3px;margin-bottom:4px;",
-            ),
-            Div(*chips, cls=f"fchips{' tall' if tall else ''}", id="fc-chips"),
-            *( [Div(cls="fchips-h")] if tall else [] ),
-            Input(type="hidden", name="fc_present", value="1"),
-            Button("Apply", cls="btn bxs bp wf mt4"),
-            hx_post="/cfg/filter-cols", hx_target="#col-filters", hx_swap="outerHTML",
-        ),
-    ), id="filter-pick")
+    return _chip_picker("Filter columns", "fc", "filter-pick",
+                        "/cfg/filter-cols", "#col-filters",
+                        swap="outerHTML", with_search=True)
 
 def saved_view_section():
     """Save/Update/Forget the view for the CURRENT file+sheet; the endpoints
@@ -961,23 +1110,20 @@ def saved_view_section():
     saved = (load_views().get(S["filename"]) or {}).get(S["sheet"])
     if saved:
         content = [
-            Span(f"✓ saved {saved.get('saved_at', '')}", cls="dim",
-                 style="font-size:11px;color:var(--dim);"),
-            Button("Update view", hx_post="/view/save", hx_target="#saved-view",
-                   hx_swap="outerHTML", cls="btn bxs bp"),
+            Span(f"Saved {saved.get('saved_at', '')}", cls="sig-dim"),
+            Button("Update", hx_post="/view/save", hx_target="#saved-view",
+                   hx_swap="outerHTML", cls="btn bxs"),
             Button("Forget", hx_post="/view/forget", hx_target="#saved-view",
                    hx_swap="outerHTML", cls="btn bxs bc"),
         ]
     else:
         content = [Button("Save view", hx_post="/view/save", hx_target="#saved-view",
-                          hx_swap="outerHTML", cls="btn bxs bp")]
+                          hx_swap="outerHTML", cls="btn bxs")]
     if S.get("view_restored"):
-        content.insert(0, Div("Saved view restored",
-                              style="font-size:11px;color:var(--accent);margin-bottom:3px;"))
-    return Div(sect("Saved View",
-        Div(*content, style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;"),
-        P(S["filename"], style="font-size:10px;color:var(--muted);margin-top:3px;"
-          f"{' ; sheet: ' + S['sheet'] if S['sheet'] else ''}"),
+        content.insert(0, Div("Saved view restored", cls="restored"))
+    return Div(sect("Saved view",
+        Div(*content, cls="sect-actions"),
+        P(S["filename"] + (f" · {S['sheet']}" if S["sheet"] else ""), cls="mono-meta"),
     ), id="saved-view")
 
 def export_section():
@@ -985,11 +1131,10 @@ def export_section():
     if S["df"] is None: return Div(id="export-sec")
     n = len(filt())
     return Div(sect("Export",
-        Div(A("CSV", href="/export/csv", cls="btn bxs bp"),
-            A("Excel", href="/export/xlsx", cls="btn bxs bp"),
-            style="display:flex;gap:5px;"),
-        P(f"{n} filtered row{'s' if n != 1 else ''}", id="export-count",
-          style="font-size:10px;color:var(--muted);margin-top:3px;"),
+        Div(A("CSV", href="/export/csv", cls="btn bxs"),
+            A("Excel", href="/export/xlsx", cls="btn bxs"),
+            cls="sect-actions"),
+        P(f"{n} filtered row{'s' if n != 1 else ''}", id="export-count", cls="mono-meta"),
     ), id="export-sec")
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1011,8 +1156,8 @@ def col_filters():
         if col not in S.get("fc", []): continue
         nsel = len(S["flt"].get(col) or ())
         badge = Span(f"{nsel} selected", cls="fgrp-on") if nsel else (
-            Span("text filter", cls="fgrp-on") if S["ft"].get(col) else None)
-        summary = Summary(Span(f"Filter: {col}", cls="fgrp-t"),
+            Span("text", cls="fgrp-on") if S["ft"].get(col) else None)
+        summary = Summary(Span(col, cls="fgrp-t"),
                           *( [badge] if badge else [] ))
         # <summary> stays outside the swap target: swapping the <details>'s
         # own innerHTML would destroy the disclosure element.
@@ -1023,7 +1168,7 @@ def col_filters():
             hx_target=f"#fgb-{i}", hx_swap="innerHTML",
         ))
     if not gs:
-        gs.append(Div("No filter columns selected.", cls="empty"))
+        gs.append(Div("No filter columns selected", cls="empty"))
     # Caption content ("Showing X of Y" + show-more button) is managed by the
     # sidebar cap JS; the server only ships the placeholder.
     gs.append(Div(id="colf-more", cls="colf-more"))
@@ -1044,23 +1189,23 @@ def filter_group_body(col):
         return Form(
             Div(Button("All", cls="btn bxs", data_sel="", type="button"),
                 Button("Clear", cls="btn bxs", data_clear="", type="button"),
-                style="display:flex;gap:3px;margin-bottom:3px;"),
+                cls="sect-actions"),
             Div(*chips, cls=f"fchips{' tall' if len(vals) > 12 else ''}"),
             *( [Div(cls="fchips-h")] if len(vals) > 12 else [] ),
             Input(type="hidden", name=f"f_{col}_present", value="1"),
-            Button("Apply", cls="btn bxs bp wf mt4"),
+            Button("Apply", cls="btn wf mt6"),
             hx_post="/apply", hx_target="#main-wrap", hx_swap="outerHTML",
             hx_include="#filter-form", data_autosubmit="true",
         )
-    return Input(type="text", name=f"ft_{col}", placeholder=f"Filter {col}\u2026",
+    return Input(type="text", name=f"ft_{col}", placeholder=f"Filter {col}",
                  value=ct, hx_post="/apply", hx_target="#main-wrap",
                  hx_swap="outerHTML", hx_trigger="input changed delay:250ms",
-                 hx_include="#filter-form", style="margin-top:3px;")
+                 hx_include="#filter-form")
 
 def row_cards(df):
     if S["df"] is None:
-        return [Div("Upload a file to start browsing rows.", cls="empty")]
-    if df.empty: return [Div("No matching rows.", cls="empty")]
+        return [Div("Upload a file to see its rows", cls="empty")]
+    if df.empty: return [Div("No matching rows", cls="empty")]
     cap = min(len(df), MAX_ROWS)
     cards = []
     for row_id, row in df.head(cap).iterrows():
@@ -1068,18 +1213,22 @@ def row_cards(df):
         sub = sv(row.get(S["sc"], "")) if S["sc"] else ""
         sub_el = Div(sub, cls="rsub") if sub else Div()
         sel = " sel" if S["sel"] == row_id else ""
+        # The record number sits in its own gutter, like a ledger line.
         cards.append(Div(
-            Div(t, cls="rtitle"), sub_el, Div(f"Row {row_id + 1}", cls="ridx"),
+            Div(str(row_id + 1), cls="rno"),
+            Div(t, cls="rtitle"), sub_el,
             cls=f"rcard{sel}", tabindex="0", role="button",
+            aria_pressed="true" if sel else "false",
+            aria_label=f"Row {row_id + 1}: {t}",
             hx_get=f"/row/{row_id}", hx_target="#detail", hx_trigger="click",
         ))
     if len(df) > MAX_ROWS:
-        cards.append(Div(f"Showing first {MAX_ROWS} of {len(df)} rows. Narrow your search.",
-                         cls="empty", style="margin-top:12px;color:var(--accent);"))
+        cards.append(Div(f"Showing the first {MAX_ROWS} of {len(df)} rows \u2014 narrow the search",
+                         cls="empty"))
     return cards
 
 def row_list(df):
-    return Div(*row_cards(df), cls="pnb", id="main-wrap")
+    return Div(Div(*row_cards(df), cls="rlist"), cls="pnb", id="main-wrap")
 
 def row_refresh(frame=None):
     if frame is None:
@@ -1091,8 +1240,7 @@ def row_refresh(frame=None):
         Span(f"{len(frame)} of {total} rows", id="row-count", hx_swap_oob="true"),
         # Keep the sidebar Export section's count in step with the swap.
         P(f"{len(frame)} filtered row{'s' if len(frame) != 1 else ''}",
-          id="export-count", hx_swap_oob="true",
-          style="font-size:10px;color:var(--muted);margin-top:3px;"),
+          id="export-count", hx_swap_oob="true", cls="mono-meta"),
         # The selected row may have been filtered out (sync_selection cleared
         # it) — reset the detail pane in lockstep so it never shows a row
         # that is no longer in the list.
@@ -1101,11 +1249,11 @@ def row_refresh(frame=None):
 
 def detail_view(row_i):
     if row_i is None or S["df"] is None:
-        return Div(Div(Span("\U0001f4cb", cls="ic"), H2("Select a Row"),
-                       P("Click any row to inspect details."), cls="welcome"))
+        return Div(Div(icon("table", 20), cls="ic"), H2("No row selected"),
+                   P("Pick a row from the list to read its fields"), cls="welcome")
     if row_i not in S["df"].index:
-        return Div(Div(Span("\U0001f4cb", cls="ic"), H2("Select a Row"),
-                       P("This row is no longer available."), cls="welcome"))
+        return Div(Div(icon("table", 20), cls="ic"), H2("No row selected"),
+                   P("That row is no longer in the filtered list"), cls="welcome")
     row = S["df"].loc[row_i]
     cells = []
     for c in S["dc"]:
@@ -1115,9 +1263,13 @@ def detail_view(row_i):
                                            data_copy_value=value, title=f"Copy {c}"), cls="dhead"),
             Div(value, cls="val"), cls="dcell"))
     if not cells:
-        cells = [P("No detail columns selected.", cls="empty")]
+        cells = [P("No detail columns selected", cls="empty")]
+    # Same gutter number as the row list, then the record's own title — the
+    # "Row N" text would just repeat the number.
+    title = sv(row.get(S["tc"], "")) or f"Row {row_i + 1}"
     return Div(
-        H4(f"Row {row_i + 1}", style="font-family:var(--font-serif);font-size:14px;font-weight:600;margin-bottom:10px;color:var(--txt2)"),
+        Div(Span(str(row_i + 1), cls="dno"), H4(title, cls="dtitle"),
+            cls="dhead-row"),
         Div(*cells, cls="dgrid"),
     )
 
@@ -1126,36 +1278,21 @@ def detail_view(row_i):
 # ═══════════════════════════════════════════════════════════════════════════
 
 THEMES = {  # data-theme key: (display name, popover swatch panel bg, swatch accent)
-    "dark":     ("Ink",       "#1b1e24", "#c9a45c"),
-    "light":    ("Paper",     "#fbfaf6", "#8a6a1f"),
-    "frost":    ("Frost",     "#ffffff", "#0071e3"),
-    "midnight": ("Midnight",  "#1c1c1e", "#0a84ff"),
+    "dark":     ("Ink",       "#1a1917", "#c9a45c"),
+    "light":    ("Paper",     "#fdfbf7", "#8a6a1f"),
+    "frost":    ("Frost",     "#ffffff", "#0b62c4"),
+    "midnight": ("Midnight",  "#161719", "#3f8ae0"),
 }
 
 def settings_pop():
-    # Feather "settings" icon (MIT), stroke-based so it picks up --dim.
-    gear = Svg(
-        Circle(cx="12", cy="12", r="3"),
-        SvgPath(d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0"
-             " 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21"
-             "a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0"
-             " 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65"
-             " 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0"
-             " 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2"
-             " 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1"
-             ".65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0"
-             " 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0"
-             " 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51"
-             " 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"),
-        viewBox="0 0 24 24", width="14", height="14", fill="none",
-        stroke="currentColor", stroke_width="2", stroke_linecap="round",
-        stroke_linejoin="round", aria_hidden="true")
     rows = [Div(Span(cls="tsw", style=f"background:{bg};box-shadow:inset 0 0 0 2px {ac}"),
-                name, Span("✓", cls="tck"), data_theme_opt=key, cls="topt")
+                name, Span("\u2713", cls="tck"), data_theme_opt=key, cls="topt",
+                tabindex="0", role="menuitemradio")
             for key, (name, bg, ac) in THEMES.items()]
-    return Button(gear, id="settings-btn", type="button", cls="theme-btn",
-                  aria_label="Settings", title="Theme"), \
-           Div(Div("Theme", cls="tpop-h"), *rows, cls="tpop", id="theme-pop")
+    return Button(icon("settings"), id="settings-btn", type="button", cls="theme-btn",
+                  aria_label="Choose theme", aria_expanded="false", title="Theme"), \
+           Div(Div("Theme", cls="tpop-h"), *rows, cls="tpop", id="theme-pop",
+               role="menu")
 
 def layout(f=None):
     if f is None: f = filt()
@@ -1173,27 +1310,27 @@ def layout(f=None):
                 upload(), sheets(), title_pick(), sub_pick(), search_box(),
                 detail_pick(), filter_pick(), saved_view_section(), export_section(),
                 Div(
-                    Label("Filters", cls="slbl"),
+                    Span("Filters", cls="slbl"),
                     Div(col_filters(), id="col-filters", style=FILTERS_STYLE),
                     style="flex:1;display:flex;flex-direction:column;min-height:0;",
                 ),
                 cls="pnb", id="sidebar"),
-            cls="pnl", style="flex:0 0 220px;", id="pnl-left"),
+            cls="pnl", style="flex:0 0 260px;", id="pnl-left"),
         # ── Resize handle ──────────────────────────────────────────────
-        Div(cls="rh", id="rh1"),
+        Div(cls="rh", id="rh1", role="separator", aria_orientation="vertical"),
         # ── Middle: Row list ──────────────────────────────────────────
         Div(
             Div(
                 Span(f"{cnt} of {total} rows", cls="count", id="row-count"),
-                Span(f"Sheet: {S['sheet']}") if S["sheet"] else Span(""),
+                Span(S["sheet"]) if S["sheet"] else Span(""),
                 cls="rbar"),
             row_list(f),
-            cls="pnl", style="flex:0 0 360px;", id="pnl-mid"),
+            cls="pnl", style="flex:0 0 380px;", id="pnl-mid"),
         # ── Resize handle ──────────────────────────────────────────────
-        Div(cls="rh", id="rh2"),
+        Div(cls="rh", id="rh2", role="separator", aria_orientation="vertical"),
         # ── Right: Detail ─────────────────────────────────────────────
         Div(
-            Div(Span("Details", cls="stitle"), cls="pnh"),
+            Div(Span("Details", cls="ptitle"), cls="pnh"),
             Div(detail_view(S["sel"]), cls="pnb", id="detail"),
             cls="pnl", style="flex:1;", id="pnl-right"),
         cls="app", id="app")
@@ -1215,16 +1352,16 @@ def post(req: Request, file: File):
     # an oversized body must never land fully in memory.
     cl = req.headers.get("content-length", "")
     if cl.isdigit() and int(cl) > MAX_FILE_SIZE + _MULTIPART_SLACK:
-        S["error"] = f"File too large. Max {MAX_FILE_SIZE//(1024*1024)}MB."
+        S["error"] = f"File too large — the limit is {MAX_FILE_SIZE//(1024*1024)} MB"
         return layout()
     data = file.file.read(MAX_FILE_SIZE + 1)
     file.file.close()  # release the spooled temp file promptly
     if len(data) > MAX_FILE_SIZE:
-        S["error"] = f"File too large. Max {MAX_FILE_SIZE//(1024*1024)}MB."
+        S["error"] = f"File too large — the limit is {MAX_FILE_SIZE//(1024*1024)} MB"
         return layout()
     ext = Path(file.filename).suffix.lower()
     if ext not in (".csv", ".xls", ".xlsx"):
-        S["error"] = "Unsupported file type. Upload .xlsx, .xls, or .csv."
+        S["error"] = "Unsupported file type — upload .xlsx, .xls, or .csv"
         return layout()
     try:
         if ext == ".csv":
@@ -1236,7 +1373,7 @@ def post(req: Request, file: File):
             S["all_dfs"] = {s: normalize_df(d) for s, d in pd.read_excel(BytesIO(data), sheet_name=None).items()}
         S["sheets"] = list(S["all_dfs"].keys())
     except Exception as e:
-        S["error"] = f"Error reading file: {e}"
+        S["error"] = f"Could not read the file — {e}"
         return layout()
 
     S["error"] = None
@@ -1302,7 +1439,7 @@ def get(fmt: str):
 
 @rt("/sheet", methods=["POST"])
 def post(s: str):
-    if s not in S["all_dfs"]: return Div("Invalid.", cls="empty", id="main-wrap")
+    if s not in S["all_dfs"]: return Div("That sheet is no longer available", cls="empty", id="main-wrap")
     S["sheet"] = s
     S["df"] = S["all_dfs"][s]
     S["cols"] = list(S["df"].columns)
@@ -1396,4 +1533,4 @@ def get(idx: int):
 # ═══════════════════════════════════════════════════════════════════════════
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8765)
+    uvicorn.run(app, host="127.0.0.1", port=8766)
