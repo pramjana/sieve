@@ -167,8 +167,10 @@ class StateConsistencyTests(unittest.TestCase):
     def test_filter_endpoint_chip_form_for_low_cardinality(self):
         response = self.client.get("/filter/2", headers=self.htmx)  # Category
         self.assertEqual(response.status_code, 200)
-        self.assertIn('name="f_Category"', response.text)
-        self.assertIn('name="f_Category_present"', response.text)
+        # Field names carry the column INDEX, never the column name — a name
+        # in a field name has its newlines rewritten by the browser.
+        self.assertIn('name="cf_2"', response.text)
+        self.assertIn('name="cf_2_present"', response.text)
         self.assertIn('type="checkbox"', response.text)
 
     def test_filter_endpoint_text_input_for_high_cardinality(self):
@@ -178,7 +180,7 @@ class StateConsistencyTests(unittest.TestCase):
             response = self.client.get("/filter/0", headers=self.htmx)
         finally:
             app.TH = orig
-        self.assertIn('name="ft_Name"', response.text)
+        self.assertIn('name="ft_0"', response.text)
         self.assertNotIn('type="checkbox"', response.text)
 
     def test_filter_endpoint_rejects_out_of_range_index(self):

@@ -974,7 +974,8 @@ def apply_view(view, st=None):
     # "in view" distinguishes an intentionally emptied dc/fc from no key.
     st["dc"] = [c for c in view.get("dc", cols) if c in cols] if "dc" in view else cols[:DC_DEFAULT]
     st["fc"] = [c for c in view.get("fc", cols) if c in cols] if "fc" in view else cols[:FC_DEFAULT]
-    st["flt"] = {c: set(map(str, vals)) for c, vals in (view.get("flt") or {}).items() if c in st["fc"]}
+    st["flt"] = {c: {unmangle(v) for v in vals}
+                 for c, vals in (view.get("flt") or {}).items() if c in st["fc"]}
     st["ft"] = {c: str(t) for c, t in (view.get("ft") or {}).items() if c in st["fc"] and t}
     st["search"] = str(view.get("search") or "")
     st["sel"] = None
@@ -1011,13 +1012,18 @@ def export_response(fmt):
 def sv(v):
     return "" if pd.isna(v) else str(v)
 
+def unmangle(v):
+    """Undo the newline rewrite every browser applies to submitted form data.
+    The urlencoded serializer normalizes LF to CRLF in entry NAMES and VALUES
+    alike, so a real multi-line column name ("Legacy\\nSCF #") or a multi-line
+    cell value arrives as CRLF and must be normalized back."""
+    return str(v).replace("\r\n", "\n")
+
 def form_cols(form, key):
-    """Checkbox values for column pickers, matched back to S["cols"].
-    Browsers normalize LF to CRLF when submitting control values, so real
-    multi-line column names ("Legacy\\nSCF #") must be normalized back."""
+    """Checkbox values for column pickers, matched back to S["cols"]."""
     out = []
     for v in form.getlist(key):
-        v = str(v).replace("\r\n", "\n")
+        v = unmangle(v)
         if v in S["cols"] and v not in out:
             out.append(v)
     return out
@@ -1079,7 +1085,14 @@ def filt():
         mask &= search_mask
     for col, vals in S["flt"].items():
         if col in r.columns and vals:
-            mask &= r[col].astype(str).isin(vals)
+            sel = {unmangle(v) for v in vals}
+            hit = r[col].astype(str).isin(sel)
+            # Blank rows are unmatchable through astype(str) (NaN → "nan"
+            # only exists after the mask is built), so the sentinel chip has
+            # to test the real thing. isna() covers NaT for dates too.
+            if BLANK in sel:
+                hit |= r[col].isna()
+            mask &= hit
     for col, txt in S["ft"].items():
         if col in r.columns and txt:
             mask &= r[col].astype(str).str.lower().str.contains(txt.lower(), na=False, regex=False)
@@ -1383,30 +1396,43 @@ def col_filters():
     gs.append(Div(id="colf-more", cls="colf-more"))
     return Div(*gs)
 
-def filter_group_body(col):
+BLANK = "__blank__"  # sentinel chip value for empty cells; see filt()
+
+def filter_group_body(idx, col):
     """The expandable body of one filter group: chip form (low cardinality)
-    or text input (high cardinality). Loaded lazily into #fgb-{idx}."""
+    or text input (high cardinality). Loaded lazily into #fgb-{idx}.
+
+    Field names carry idx (the position in S["cols"]), never the column name:
+    browsers rewrite newlines in submitted field names, so a multi-line header
+    like "NIST CSF\\nFunction Grouping" would never match the key /apply looks
+    for. idx is exactly how the lazy GET /filter/{idx} already identifies a
+    column."""
     n = int(S["df"][col].dropna().nunique())
     cv = S["flt"].get(col, set())
     ct = S["ft"].get(col, "")
     if n <= TH:
         vals = sorted(S["df"][col].dropna().unique()[:100], key=lambda x: str(x))
+        labels = [(str(v), str(v)) for v in vals]
+        # dropna() above means empty cells get no chip at all, so blank rows
+        # can never be filtered — offer one explicitly.
+        if S["df"][col].isna().any():
+            labels.append((BLANK, "(blank)"))
         chips = [Label(
-            Input(type="checkbox", name=f"f_{col}", value=str(v), checked=(str(v) in cv)),
-            str(v), cls=f"chip{' on' if str(v) in cv else ''}"
-        ) for v in vals]
+            Input(type="checkbox", name=f"cf_{idx}", value=val, checked=(val in cv)),
+            label, cls=f"chip{' on' if val in cv else ''}"
+        ) for val, label in labels]
         return Form(
             Div(Button("All", cls="btn bxs", data_sel="", type="button"),
                 Button("Clear", cls="btn bxs", data_clear="", type="button"),
                 cls="sect-actions"),
-            Div(*chips, cls=f"fchips{' tall' if len(vals) > 12 else ''}"),
-            *( [Div(cls="fchips-h")] if len(vals) > 12 else [] ),
-            Input(type="hidden", name=f"f_{col}_present", value="1"),
+            Div(*chips, cls=f"fchips{' tall' if len(chips) > 12 else ''}"),
+            *( [Div(cls="fchips-h")] if len(chips) > 12 else [] ),
+            Input(type="hidden", name=f"cf_{idx}_present", value="1"),
             Button("Apply", cls="btn wf mt6"),
             hx_post="/apply", hx_target="#main-wrap", hx_swap="outerHTML",
             hx_include="#filter-form", data_autosubmit="true",
         )
-    return Input(type="text", name=f"ft_{col}", placeholder=f"Filter {col}",
+    return Input(type="text", name=f"ft_{idx}", placeholder=f"Filter {col}",
                  value=ct, hx_post="/apply", hx_target="#main-wrap",
                  hx_swap="outerHTML", hx_trigger="input changed delay:250ms",
                  hx_include="#filter-form")
@@ -1730,15 +1756,17 @@ async def post(req: Request):
     form = await req.form()
     if "search" in form:
         S["search"] = str(form.get("search") or "")
-    for col in S["cols"]:
-        filter_key = f"f_{col}"
+    for i, col in enumerate(S["cols"]):
+        # Field names are cf_{idx}/ft_{idx} — see filter_group_body: a column
+        # name in a field name gets its newlines rewritten by the browser.
+        filter_key = f"cf_{i}"
         if f"{filter_key}_present" in form:
             vals = form.getlist(filter_key)
             if vals:
-                S["flt"][col] = set(vals)
+                S["flt"][col] = {unmangle(v) for v in vals}
             else:
                 S["flt"].pop(col, None)
-        text_key = f"ft_{col}"
+        text_key = f"ft_{i}"
         if text_key in form:
             value = str(form.get(text_key) or "")
             if value:
@@ -1760,7 +1788,7 @@ def get(idx: int):
     """Lazy body of one sidebar filter group (idx into S["cols"])."""
     if S["df"] is None or idx < 0 or idx >= len(S["cols"]):
         return Div()
-    return filter_group_body(S["cols"][idx])
+    return filter_group_body(idx, S["cols"][idx])
 
 
 # ═══════════════════════════════════════════════════════════════════════════
