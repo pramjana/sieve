@@ -269,12 +269,13 @@ select option{background:var(--panel);color:var(--txt2)}
 .dgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .dcell{padding:8px 12px;border-radius:var(--rs);background:transparent;
   border:1px solid var(--border)}
-.dcell .lbl{font-size:11px;color:var(--muted);margin-bottom:4px;line-height:1.3}
+.dcell .lbl{font-size:11px;color:var(--muted);margin-bottom:4px;line-height:1.3;
+  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dcell .val{font-family:var(--font-mono);font-size:12px;word-break:break-word;
   color:var(--txt2);line-height:1.5;min-height:18px}
 .dcell .val:empty::before{content:"\2014";color:var(--muted)}
 .dhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.copy-btn{height:20px;padding:0 6px;border:1px solid var(--border);border-radius:4px;
+.copy-btn{flex-shrink:0;height:20px;padding:0 6px;border:1px solid var(--border);border-radius:4px;
   background:transparent;color:var(--muted);font-family:inherit;font-size:11px;
   cursor:pointer;transition:border-color 120ms var(--ease),color 120ms var(--ease)}
 .copy-btn:hover,.copy-btn:focus-visible{border-color:var(--border2);color:var(--txt2)}
@@ -287,9 +288,13 @@ select option{background:var(--panel);color:var(--txt2)}
 .fgrp summary::-webkit-details-marker{display:none}
 .fgrp summary:hover .fgrp-t{color:var(--txt2)}
 .fgrp summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.fgrp-on{color:var(--accent);font-size:11px;white-space:nowrap;font-family:var(--font-mono)}
+.fgrp-on{color:var(--accent);font-size:11px;white-space:nowrap;font-family:var(--font-mono);
+  flex-shrink:0}
 .fgrp-body{padding-top:8px}
-.fgrp-t{font-size:12px;font-weight:500;color:var(--txt);line-height:1.3}
+/* min-width:0 so the title can shrink below its text width: without it a long
+   column name pushes the badge out of the rail instead of ellipsizing. */
+.fgrp-t{font-size:12px;font-weight:500;color:var(--txt);line-height:1.3;
+  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Chip scroll boxes (Detail/Filter Columns pickers, filter groups).
    .tall (many chips) gets a roomier default height and a JS drag handle
    (.fchips-h, see resize grip JS) — native resize grips are too fiddly. */
@@ -300,8 +305,12 @@ select option{background:var(--panel);color:var(--txt2)}
 .fchips-h::after{content:"";width:24px;height:2px;border-radius:1px;background:var(--border2);
   transition:background 140ms var(--ease)}
 .fchips-h:hover::after,.fchips-h.drag::after{background:var(--accent)}
-.chip{position:relative;display:inline-flex;align-items:center;height:24px;
-  padding:0 8px;
+/* inline-block (not inline-flex): text-overflow gives no ellipsis for a flex
+   box's anonymous text, and the checkbox inside is clipped out of the flow
+   anyway, so flex bought nothing. line-height 22px = 24px border-box - 2px
+   border. position:relative anchors that clipped input's absolute box. */
+.chip{position:relative;display:inline-block;height:24px;line-height:22px;padding:0 8px;
+  max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   border-radius:var(--rs);border:1px solid var(--border);font-family:var(--font-mono);
   font-size:11px;cursor:pointer;background:transparent;color:var(--txt);
   user-select:none;transition:background-color 120ms var(--ease),
@@ -1400,7 +1409,7 @@ def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=
     implementation, two call sites — they only differ in target and search."""
     chosen = S.get(key, [])
     chips = [Label(Input(type="checkbox", name=key, value=c, checked=(c in chosen)),
-                   c, cls=f"chip{' on' if c in chosen else ''}") for c in S["cols"]]
+                   c, cls=f"chip{' on' if c in chosen else ''}", title=c) for c in S["cols"]]
     tall = len(S["cols"]) > 12
     search = [Input(type="search", id="fc-search", placeholder="Search columns",
                     autocomplete="off", aria_label="Search columns", cls="mb4")] \
@@ -1492,7 +1501,8 @@ def col_filters():
         nsel = len(S["flt"].get(col) or ())
         badge = Span(f"{nsel} selected", cls="fgrp-on") if nsel else (
             Span("text", cls="fgrp-on") if S["ft"].get(col) else None)
-        summary = Summary(Span(col, cls="fgrp-t"),
+        # title= keeps the full name reachable once the label ellipsizes.
+        summary = Summary(Span(col, cls="fgrp-t", title=col),
                           *( [badge] if badge else [] ))
         # <summary> stays outside the swap target: swapping the <details>'s
         # own innerHTML would destroy the disclosure element.
@@ -1532,7 +1542,7 @@ def filter_group_body(idx, col):
             labels.append((BLANK, "(blank)"))
         chips = [Label(
             Input(type="checkbox", name=f"cf_{idx}", value=val, checked=(val in cv)),
-            label, cls=f"chip{' on' if val in cv else ''}"
+            label, cls=f"chip{' on' if val in cv else ''}", title=label
         ) for val, label in labels]
         return Form(
             Div(Button("All", cls="btn bxs", data_sel="", type="button"),
@@ -1610,7 +1620,7 @@ def detail_view(row_i):
     for c in S["dc"]:
         value = sv(row.get(c, ""))
         cells.append(Div(
-            Div(Div(c, cls="lbl"), Button("Copy", type="button", cls="copy-btn",
+            Div(Div(c, cls="lbl", title=c), Button("Copy", type="button", cls="copy-btn",
                                            data_copy_value=value, title=f"Copy {c}"), cls="dhead"),
             Div(value, cls="val"), cls="dcell"))
     if not cells:
