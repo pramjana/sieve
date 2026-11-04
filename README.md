@@ -9,6 +9,8 @@ rows as CSV or Excel. One Python file, FastHTML + HTMX + pandas.
 ## What it does
 
 - Upload `.xlsx`, `.xls`, or `.csv` — browse every sheet
+- Keep up to 8 files open at once and switch between them in the Files
+  inspector on the right (`Ctrl`/`⌘` + `I` to collapse it, `[` / `]` to cycle)
 - Search across the whole sheet, filter columns with checkboxes or text
 - Pick which columns show in the detail pane
 - Save a view per file and sheet; it comes back when you open the file again
@@ -30,3 +32,6 @@ Then open http://localhost:8766.
 - Single process, in-memory state — run it with one worker.
 - Nothing leaves your machine; saved views live in a local `saved_views.json`.
 - Files up to 100 MB; the row list renders 500 cards at a time.
+- Each open file keeps its own search, filters and column choices. Saved
+  views are keyed by filename + sheet, so two files with the same name share
+  one saved view.

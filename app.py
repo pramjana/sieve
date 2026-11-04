@@ -9,12 +9,13 @@ from io import BytesIO
 import json
 import re
 import time
+import uuid
 from urllib.parse import quote
 
 import pandas as pd
 from fasthtml.svg import Circle, Path as SvgPath
 from fasthtml.common import (
-    FastHTML, Style, Script, File, StaticFiles, Request,
+    FastHTML, Style, Script, StaticFiles, Request,
     A, Button, Details, Div, Form, H2, H4, Input,
     Label, Option, P, Select, Span, Summary, Svg,
 )
@@ -320,6 +321,42 @@ select option{background:var(--panel);color:var(--txt2)}
 .empty{text-align:center;padding:24px 16px;color:var(--muted);font-size:12px;
   line-height:1.5}
 
+/* File inspector. A macOS-style fixed-width rail on the right: hairline
+   divider, ledger rows for open files. Collapsing it hands its width back
+   to the detail pane (flex:1), so no width arithmetic is needed. */
+.pnl-insp{flex:0 0 260px}
+html[data-inspector="collapsed"] .pnl-insp,
+html[data-inspector="collapsed"] #rp-insp{display:none}
+.rp{width:12px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+.rp::after{content:"";width:2px;height:24px;border-radius:1px;background:var(--border2)}
+.frow{display:grid;grid-template-columns:1fr 24px;gap:8px;align-items:center;
+  margin-bottom:8px}
+.fitem{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;
+  align-items:center;min-width:0;padding:8px 12px;
+  border:1px solid var(--border);border-radius:var(--rs);background:transparent;
+  color:var(--txt);font-family:inherit;font-size:12px;cursor:pointer;
+  transition:background-color 120ms var(--ease),border-color 120ms var(--ease),
+  color 120ms var(--ease)}
+.fitem:hover{background:var(--raised2);border-color:var(--border2);color:var(--txt2)}
+.fitem.on{background:var(--sel);border-color:var(--accent);color:var(--txt2)}
+.fitem:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+.fitem svg{color:var(--muted)}
+.fitem.on svg{color:var(--accent)}
+.fitem-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.fitem-name{font-family:var(--font-mono);font-size:12px;color:var(--txt2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fitem-meta{font-family:var(--font-mono);font-size:11px;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fitem-badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.fitem-badge{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.fitem-close{width:24px;height:24px;display:inline-flex;align-items:center;
+  justify-content:center;border:1px solid transparent;border-radius:var(--rs);
+  background:transparent;color:var(--muted);cursor:pointer;
+  transition:background-color 120ms var(--ease),border-color 120ms var(--ease),
+  color 120ms var(--ease)}
+.fitem-close:hover{background:var(--raised2);border-color:var(--border2);color:var(--txt2)}
+.fitem-close:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+
 /* One entrance, for swapped-in content only. */
 @keyframes rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -543,6 +580,52 @@ document.addEventListener('DOMContentLoaded', () => {
   document.body.addEventListener('htmx:afterSwap', syncThemeOpts);
   syncThemeOpts();
 
+  // ── File inspector ─────────────────────────────────────────────────
+  // Collapse state lives on <html> (see HEAD_JS), outside #app, so full
+  // #app swaps never touch it. Handlers are delegated, like everything
+  // else, because #app swaps replace the toggle button.
+  const inspectorOpen = () => document.documentElement.dataset.inspector !== 'collapsed';
+  function syncInspectorBtn() {
+    const b = document.getElementById('insp-btn');
+    if (b) b.setAttribute('aria-expanded', inspectorOpen() ? 'true' : 'false');
+  }
+  function setInspector(open) {
+    document.documentElement.dataset.inspector = open ? 'open' : 'collapsed';
+    try { localStorage.setItem('xv-inspector', open ? 'open' : 'collapsed'); } catch (_) {}
+    syncInspectorBtn();
+  }
+  syncInspectorBtn();
+  document.body.addEventListener('htmx:afterSwap', syncInspectorBtn);
+  document.addEventListener('click', ev => {
+    if (ev.target.closest('#insp-btn')) setInspector(!inspectorOpen());
+  });
+  document.addEventListener('keydown', ev => {
+    // ⌘I / Ctrl+I toggles the rail, macOS-style. [ ] cycle open files.
+    if (ev.metaKey || ev.ctrlKey) {
+      if (ev.key.toLowerCase() !== 'i') return;
+      if (ev.target?.matches?.('input,textarea,select')) return;
+      ev.preventDefault();
+      setInspector(!inspectorOpen());
+      return;
+    }
+    if (ev.key !== '[' && ev.key !== ']') return;
+    if (ev.target?.matches?.('input,textarea,select') || !inspectorOpen()) return;
+    const items = [...document.querySelectorAll('#file-items .fitem')];
+    if (!items.length) return;
+    const cur = items.findIndex(el => el.classList.contains('on'));
+    const next = cur < 0 ? 0 : Math.max(0, Math.min(items.length - 1, cur + (ev.key === ']' ? 1 : -1)));
+    ev.preventDefault();
+    items[next].click();
+  });
+  // Arrow navigation through the file list, like the row cards.
+  document.addEventListener('keydown', ev => {
+    const it = ev.target.closest?.('#file-items .fitem');
+    if (!it || (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown')) return;
+    const items = [...document.querySelectorAll('#file-items .fitem')];
+    const j = items.indexOf(it) + (ev.key === 'ArrowDown' ? 1 : -1);
+    if (j >= 0 && j < items.length) { ev.preventDefault(); items[j].focus(); }
+  });
+
   // Row cards behave like a small keyboard-navigable list.
   document.addEventListener('keydown', ev => {
     const card = ev.target.closest('.rcard');
@@ -592,7 +675,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Only heavyweight requests (upload, sheet switch, close) deserve a modal
   // overlay; debounced search/filter requests would make it strobe and block
   // typing.
-  const isHeavy = elt => !!elt?.closest?.('#upload-form, .stabs, [hx-post="/close"]');
+  const isHeavy = elt => !!elt?.closest?.('#upload-form, .stabs, [hx-post="/close"], .fitem, .fitem-close');
   // The afterRequest cleanup must hang off the REQUESTING ELEMENT, not body:
   // these requests outerHTML-swap #app, so by the time htmx fires afterRequest
   // the element is detached and its event never bubbles to document. A
@@ -693,8 +776,11 @@ document.addEventListener('DOMContentLoaded', () => {
 HEAD_JS = ("try{var ok=['dark','light','frost','midnight'];"
            "var t=localStorage.getItem('xv-theme');"
            "if(ok.indexOf(t)<0)t='frost';"
-           "document.documentElement.setAttribute('data-theme',t);}catch(e){"
-           "document.documentElement.setAttribute('data-theme','frost');}")
+           "document.documentElement.setAttribute('data-theme',t);"
+           "document.documentElement.setAttribute('data-inspector',"
+           "localStorage.getItem('xv-inspector')==='collapsed'?'collapsed':'open');}catch(e){"
+           "document.documentElement.setAttribute('data-theme','frost');"
+           "document.documentElement.setAttribute('data-inspector','open');}")
 
 # htmx vendored (was fasthtml's htmxsrc → jsdelivr CDN): no runtime
 # third-party script fetch; version pinned to 2.0.7 in static/htmx.min.js.
@@ -789,12 +875,51 @@ class SecurityHeaders:
 app.add_middleware(HostCsrfGuard)
 app.add_middleware(SecurityHeaders)
 
-S = dict(
-    df=None, all_dfs={}, sheets=[], sheet="",
-    filename="", cols=[], tc="", sc="",
-    dc=[], fc=[], flt={}, ft={}, search="", sel=None, error=None,
-    view_restored=False,
-)
+# Multiple files can be open at once. FILES is an ordered registry of
+# per-file states; S is an ALIAS to the ACTIVE file's state, so every
+# existing S[...] site keeps working untouched. Only activate/reset_state
+# rebind S — routes never write S = ... inline.
+MAX_FILES = 8  # in-memory cap: 8 pandas DataFrames at a time
+
+def new_state(**kw):
+    st = dict(
+        id=uuid.uuid4().hex[:8],
+        df=None, all_dfs={}, sheets=[], sheet="",
+        filename="", cols=[], tc="", sc="",
+        dc=[], fc=[], flt={}, ft={}, search="", sel=None, error=None,
+        view_restored=False,
+    )
+    st.update(kw)
+    return st
+
+FILES = {}   # id -> state, insertion-ordered
+ACTIVE = ""  # id of the file the workspace is showing
+S = new_state()
+
+def open_files():
+    return [st for st in FILES.values() if st["df"] is not None]
+
+def ensure_registered():
+    """Surface a directly-seeded state (e.g. in tests) in the registry so
+    the inspector and per-file close know about it."""
+    global ACTIVE
+    if S["df"] is not None and S["id"] not in FILES:
+        FILES[S["id"]] = S
+        ACTIVE = S["id"]
+
+def activate(fid):
+    global S, ACTIVE
+    st = FILES.get(fid)
+    if st is None:
+        return False
+    S, ACTIVE = st, fid
+    return True
+
+def reset_state():
+    global S, ACTIVE
+    FILES.clear()
+    ACTIVE = ""
+    S = new_state()
 
 TH = 50  # unique values <= this → multi-select chips
 MAX_ROWS = 500  # cap rows rendered to browser (DOM weight)
@@ -837,20 +962,22 @@ def current_view():
             "ft": dict(S["ft"]), "search": S["search"],
             "saved_at": time.strftime("%Y-%m-%d %H:%M")}
 
-def apply_view(view):
-    """Restore a saved view into S, validated against the sheet's real
-    columns: stale column names are dropped, bad tc/sc fall back."""
-    cols = S["cols"]
-    S["tc"] = view.get("tc") if view.get("tc") in cols else (cols[0] if cols else "")
+def apply_view(view, st=None):
+    """Restore a saved view into a state (the active one by default),
+    validated against the sheet's real columns: stale column names are
+    dropped, bad tc/sc fall back."""
+    st = S if st is None else st
+    cols = st["cols"]
+    st["tc"] = view.get("tc") if view.get("tc") in cols else (cols[0] if cols else "")
     sc = view.get("sc", "")
-    S["sc"] = sc if (not sc or sc in cols) else ""
+    st["sc"] = sc if (not sc or sc in cols) else ""
     # "in view" distinguishes an intentionally emptied dc/fc from no key.
-    S["dc"] = [c for c in view.get("dc", cols) if c in cols] if "dc" in view else cols[:DC_DEFAULT]
-    S["fc"] = [c for c in view.get("fc", cols) if c in cols] if "fc" in view else cols[:FC_DEFAULT]
-    S["flt"] = {c: set(map(str, vals)) for c, vals in (view.get("flt") or {}).items() if c in S["fc"]}
-    S["ft"] = {c: str(t) for c, t in (view.get("ft") or {}).items() if c in S["fc"] and t}
-    S["search"] = str(view.get("search") or "")
-    S["sel"] = None
+    st["dc"] = [c for c in view.get("dc", cols) if c in cols] if "dc" in view else cols[:DC_DEFAULT]
+    st["fc"] = [c for c in view.get("fc", cols) if c in cols] if "fc" in view else cols[:FC_DEFAULT]
+    st["flt"] = {c: set(map(str, vals)) for c, vals in (view.get("flt") or {}).items() if c in st["fc"]}
+    st["ft"] = {c: str(t) for c, t in (view.get("ft") or {}).items() if c in st["fc"] and t}
+    st["search"] = str(view.get("search") or "")
+    st["sel"] = None
 
 _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -898,6 +1025,42 @@ def form_cols(form, key):
 def normalize_df(df):
     """Give every loaded sheet a stable, unique row id for the session."""
     return df.reset_index(drop=True)
+
+def load_state(filename, data):
+    """Parse one upload into a fresh file state. Returns (state, None) or
+    (None, error_message) — it never touches FILES/S, so a rejected batch
+    can never half-load. Saved view for filename+sheet is applied if one
+    exists."""
+    ext = Path(filename).suffix.lower()
+    if ext not in (".csv", ".xls", ".xlsx"):
+        return None, "Unsupported file type — upload .xlsx, .xls, or .csv"
+    if len(data) > MAX_FILE_SIZE:
+        return None, f"File too large — the limit is {MAX_FILE_SIZE // (1024 * 1024)} MB"
+    try:
+        if ext == ".csv":
+            all_dfs = {"Sheet1": normalize_df(pd.read_csv(BytesIO(data)))}
+        else:
+            # sheet_name=None parses the workbook ONCE and returns every
+            # sheet — twice as fast as ExcelFile + per-sheet read_excel.
+            all_dfs = {s: normalize_df(d)
+                      for s, d in pd.read_excel(BytesIO(data), sheet_name=None).items()}
+    except Exception as e:
+        return None, f"Could not read the file — {e}"
+    if not all_dfs:
+        return None, "The file has no sheets to read"
+    st = new_state(filename=filename, all_dfs=all_dfs, sheets=list(all_dfs))
+    st["sheet"] = st["sheets"][0]
+    st["df"] = st["all_dfs"][st["sheet"]]
+    st["cols"] = list(st["df"].columns)
+    st["tc"] = st["cols"][0] if st["cols"] else ""
+    st["sc"] = st["cols"][1] if len(st["cols"]) > 1 else ""
+    st["dc"] = st["cols"][:DC_DEFAULT]
+    st["fc"] = st["cols"][:FC_DEFAULT]
+    v = saved_view_for(st["filename"], st["sheet"])
+    if v:
+        apply_view(v, st)
+        st["view_restored"] = True
+    return st, None
 
 def sync_selection(frame):
     if S["sel"] is not None and S["sel"] not in frame.index:
@@ -962,6 +1125,15 @@ def _table(size):
                         "a2 2 0 0 1 2-2Z"),
                 SvgPath(d="M3 10h18"), SvgPath(d="M9 10v10"), size=size)
 
+def _x(size):
+    # lucide "x"
+    return _svg(SvgPath(d="M18 6 6 18"), SvgPath(d="m6 6 12 12"), size=size)
+
+def _panel(size):
+    # lucide "panel-right"
+    return _svg(SvgPath(d="M14 3v18"),
+                SvgPath(d="M2 3h20v18H2z"), size=size)
+
 def _settings(size):
     # lucide "settings"
     return _svg(
@@ -979,7 +1151,7 @@ def _settings(size):
         size=size)
 
 _ICONS = {"file": _file, "upload": _upload, "alert": _alert,
-          "table": _table, "settings": _settings}
+          "table": _table, "settings": _settings, "x": _x, "panel": _panel}
 
 def icon(name, size=20):
     return _ICONS[name](size)
@@ -1006,10 +1178,11 @@ def upload():
             Div(icon("file"), cls="dz-ic"),
             P(S["filename"], cls="dz-f"),
             Form(
-                Input(type="file", name="file", accept=".xlsx,.xls,.csv", id="fi", hidden=True),
+                Input(type="file", name="file", accept=".xlsx,.xls,.csv", id="fi", hidden=True, multiple=True),
                 Div(
-                    Button("Change", type="button", data_open_file="true", cls="btn bxs"),
-                    Button("Close", hx_post="/close", hx_target="#app", hx_swap="outerHTML", cls="btn bxs bc"),
+                    Button("Open another", type="button", data_open_file="true", cls="btn bxs"),
+                    Button("Close all" if len(open_files()) > 1 else "Close",
+                           hx_post="/close", hx_target="#app", hx_swap="outerHTML", cls="btn bxs bc"),
                     cls="dz-actions",
                 ),
                 hx_post="/upload", hx_target="#app", hx_swap="outerHTML", hx_include="#fi",
@@ -1022,7 +1195,7 @@ def upload():
             P("Drop an Excel or CSV file, or click to choose", cls="dz-t"),
             cls="dz", id="dropzone"),
         Form(
-            Input(type="file", name="file", accept=".xlsx,.xls,.csv", id="fi", hidden=True),
+            Input(type="file", name="file", accept=".xlsx,.xls,.csv", id="fi", hidden=True, multiple=True),
             Button("Upload", type="submit", cls="btn bp wf mt8"),
             hx_post="/upload", hx_target="#app", hx_swap="outerHTML", hx_include="#fi",
             hx_encoding="multipart/form-data", id="upload-form",
@@ -1037,6 +1210,42 @@ def sheets():
                  name="s", value=n) for n in S["sheets"]),
         cls="stabs"
     ))
+
+def file_items():
+    """Inspector rows: one per open file — switch, close, meta."""
+    ensure_registered()
+    items = []
+    for st in list(FILES.values()):
+        if st["df"] is None:
+            continue
+        n = len(st["df"])
+        badges = []
+        if st["search"]:
+            badges.append(Span(f"search: {st['search']}", cls="fitem-badge"))
+        nf = len(st["flt"]) + len(st["ft"])
+        if nf:
+            badges.append(Span(f"{nf} filter{'s' if nf != 1 else ''}", cls="fitem-badge"))
+        on = st["id"] == ACTIVE
+        meta = f"{st['sheet']} · {n} row{'s' if n != 1 else ''}"
+        # Two sibling buttons: nesting the close inside the switch button
+        # would make one click fire both htmx actions.
+        items.append(Div(
+            Button(icon("file", 16),
+                   Div(Span(st["filename"], cls="fitem-name"),
+                       Span(meta, cls="fitem-meta"),
+                       *( [Div(*badges, cls="fitem-badges")] if badges else [] ),
+                       cls="fitem-text"),
+                   cls=f"fitem{' on' if on else ''}",
+                   hx_post=f"/file/{st['id']}", hx_target="#app", hx_swap="outerHTML",
+                   aria_current="true" if on else "false",
+                   aria_label=f"Open {st['filename']} — {st['sheet']}, {n} rows"),
+            Button(icon("x", 16), type="button", cls="fitem-close",
+                   hx_post=f"/file/{st['id']}/close", hx_target="#app", hx_swap="outerHTML",
+                   aria_label=f"Close {st['filename']}"),
+            cls="frow"))
+    if not items:
+        items.append(Div("No files open", cls="empty"))
+    return items
 
 def title_pick():
     if not S["cols"]: return Div()
@@ -1245,6 +1454,9 @@ def row_refresh(frame=None):
         # it) — reset the detail pane in lockstep so it never shows a row
         # that is no longer in the list.
         Div(detail_view(S["sel"]), cls="pnb", id="detail", hx_swap_oob="true"),
+        # Keep the inspector's per-file badges (search, filter counts) in
+        # step with the new view — innerHTML swap, pane chrome stays put.
+        Div(*file_items(), cls="pnb", id="file-items", hx_swap_oob="true"),
     )
 
 def detail_view(row_i):
@@ -1304,6 +1516,9 @@ def layout(f=None):
         Div(
             Div(Span("Sieve", cls="stitle"),
                 P(S["sheet"], cls="ssub") if S["sheet"] else Div(),
+                Button(icon("panel", 20), id="insp-btn", type="button", cls="theme-btn",
+                       aria_label="Toggle file inspector", aria_expanded="true",
+                       title="Files inspector (Ctrl/⌘ + I)"),
                 *settings_pop(),
                 cls="pnh"),
             Div(
@@ -1333,6 +1548,14 @@ def layout(f=None):
             Div(Span("Details", cls="ptitle"), cls="pnh"),
             Div(detail_view(S["sel"]), cls="pnb", id="detail"),
             cls="pnl", style="flex:1;", id="pnl-right"),
+        # ── Inspector: open files (fixed-width, macOS-style rail) ─────
+        Div(cls="rp", id="rp-insp", role="separator", aria_orientation="vertical"),
+        Div(
+            Div(Span("Files", cls="ptitle"),
+                Span(f"{len(open_files())} of {MAX_FILES}", cls="sig-dim"),
+                cls="pnh"),
+            Div(*file_items(), cls="pnb", id="file-items"),
+            cls="pnl pnl-insp", id="pnl-insp"),
         cls="app", id="app")
 
 
@@ -1347,58 +1570,68 @@ def get():
 _MULTIPART_SLACK = 64 * 1024  # framing overhead around the file part
 
 @rt("/upload", methods=["POST"])
-def post(req: Request, file: File):
-    # Reject on declared size BEFORE buffering, then cap the read itself —
-    # an oversized body must never land fully in memory.
+async def post(req: Request):
+    # Reject on declared size BEFORE buffering, then cap each read itself —
+    # an oversized body must never land fully in memory. The coarse check
+    # scales with the batch size so a multi-file drop isn't falsely rejected.
+    ensure_registered()
+    form = await req.form()
+    parts = [f for f in form.getlist("file") if getattr(f, "filename", "")]
     cl = req.headers.get("content-length", "")
-    if cl.isdigit() and int(cl) > MAX_FILE_SIZE + _MULTIPART_SLACK:
+    if parts and cl.isdigit() and int(cl) > MAX_FILE_SIZE * len(parts) + _MULTIPART_SLACK:
         S["error"] = f"File too large — the limit is {MAX_FILE_SIZE//(1024*1024)} MB"
         return layout()
-    data = file.file.read(MAX_FILE_SIZE + 1)
-    file.file.close()  # release the spooled temp file promptly
-    if len(data) > MAX_FILE_SIZE:
-        S["error"] = f"File too large — the limit is {MAX_FILE_SIZE//(1024*1024)} MB"
+    if not parts:
+        S["error"] = "No file was chosen"
         return layout()
-    ext = Path(file.filename).suffix.lower()
-    if ext not in (".csv", ".xls", ".xlsx"):
-        S["error"] = "Unsupported file type — upload .xlsx, .xls, or .csv"
+    if len(open_files()) + len(parts) > MAX_FILES:
+        S["error"] = f"Only {MAX_FILES} files can be open at once — close one first"
         return layout()
-    try:
-        if ext == ".csv":
-            df = pd.read_csv(BytesIO(data))
-            S["all_dfs"] = {"Sheet1": normalize_df(df)}
+    opened, errs = [], []
+    for f in parts:
+        data = f.file.read(MAX_FILE_SIZE + 1)
+        f.file.close()  # release the spooled temp file promptly
+        st, err = load_state(f.filename, data)
+        if err:
+            errs.append(err)
         else:
-            # sheet_name=None parses the workbook ONCE and returns every
-            # sheet — twice as fast as ExcelFile + per-sheet read_excel.
-            S["all_dfs"] = {s: normalize_df(d) for s, d in pd.read_excel(BytesIO(data), sheet_name=None).items()}
-        S["sheets"] = list(S["all_dfs"].keys())
-    except Exception as e:
-        S["error"] = f"Could not read the file — {e}"
+            opened.append(st)
+    if not opened:
+        S["error"] = errs[0] if errs else "Could not read the file"
         return layout()
-
-    S["error"] = None
-
-    S["sheet"] = S["sheets"][0]
-    S["df"] = S["all_dfs"][S["sheet"]]
-    S["filename"] = file.filename
-    S["cols"] = list(S["df"].columns)
-    S["tc"] = S["cols"][0] if S["cols"] else ""
-    S["sc"] = S["cols"][1] if len(S["cols"]) > 1 else ""
-    S["dc"] = S["cols"][:DC_DEFAULT]
-    S["fc"] = S["cols"][:FC_DEFAULT]
-    S["flt"] = {}; S["ft"] = {}; S["search"] = ""; S["sel"] = None
-    S["view_restored"] = False
-    v = saved_view_for(S["filename"], S["sheet"])
-    if v:
-        apply_view(v)
-        S["view_restored"] = True
+    for st in opened:
+        FILES[st["id"]] = st
+    activate(opened[-1]["id"])  # newest opened is the active file
+    S["error"] = "; ".join(errs) if errs else None
     return layout()
 
 @rt("/close", methods=["POST"])
 def post():
-    for k in ("df","all_dfs","sheets","sheet","filename","cols","tc","sc","dc","fc","flt","ft","search","sel","error","view_restored"):
-        S[k] = {} if k in ("all_dfs","flt","ft") else [] if k in ("sheets","cols","dc","fc") \
-              else "" if k in ("sheet","filename","tc","sc","search","error") else None
+    """Close every open file — the sidebar's reset button."""
+    reset_state()
+    return layout()
+
+@rt("/file/{fid}", methods=["POST"])
+def post(fid: str):
+    """Make one open file the active one (full #app swap rebuilds panes)."""
+    activate(fid)  # unknown id → no-op
+    return layout()
+
+@rt("/file/{fid}/close", methods=["POST"])
+def post(fid: str):
+    """Close one file from the inspector; promote its neighbour."""
+    if fid not in FILES:
+        return layout()
+    ids = list(FILES)
+    idx = ids.index(fid)
+    del FILES[fid]
+    survivors = [i for i in ids if i != fid and FILES[i]["df"] is not None]
+    if survivors:
+        # Neighbour in list order: closing the middle file shouldn't jump
+        # to the top of the list.
+        activate(survivors[min(idx, len(survivors) - 1)])
+    else:
+        reset_state()
     return layout()
 
 @rt("/clear-error", methods=["POST"])
