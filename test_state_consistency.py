@@ -250,6 +250,35 @@ class StateConsistencyTests(unittest.TestCase):
         self.assertIn("'frost'", app.HEAD_JS)
         self.assertIn("ok.indexOf(t)<0", app.HEAD_JS)
 
+    # ── Collapsible sections ───────────────────────────────────────────
+    def test_section_defaults_open_and_closed(self):
+        from fasthtml.common import to_xml
+        html = to_xml(app.layout())
+        for lbl in app.OPEN_BY_DEFAULT:
+            self.assertIn(f'data-sect="{lbl}" data-def="1" open', html)
+        for lbl in ("Sheet", "Detail columns", "Filter columns", "Filters"):
+            self.assertIn(f'data-sect="{lbl}" class="sect"', html)
+        # The label is the storage key, so the toggle JS can find it.
+        self.assertIn("'xv-sects'", app.JS)
+
+    def test_collapsed_section_header_keeps_its_count(self):
+        from fasthtml.common import to_xml
+        app.S["flt"] = {"Category": {"fruit"}}
+        app.S["ft"] = {"Note": "red"}
+        html = to_xml(app.layout())
+        # A shut section must still say what is set inside it.
+        self.assertIn('<span class="sect-n">2 on</span>', html)
+        self.assertIn('<span class="sect-n">3 of 3</span>', html)
+
+    def test_rail_handle_is_a_real_resize_handle(self):
+        from fasthtml.common import to_xml
+        html = to_xml(app.layout())
+        handle = next(t for t in html.split("<div ") if 'id="rp-insp"' in t)
+        self.assertIn('class="rh"', handle)
+        # The inert look-alike divider class is gone: every .rh drags.
+        self.assertNotIn('.rp{', app.CSS)
+        self.assertIn("'xv-panes'", app.JS)
+
 
 if __name__ == "__main__":
     unittest.main()

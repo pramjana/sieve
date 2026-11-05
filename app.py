@@ -165,10 +165,21 @@ html,body{height:100%;width:100%;font-family:var(--font-ui);
 .tck{margin-left:auto;visibility:hidden;color:var(--accent)}
 .topt.on .tck{visibility:visible}
 
-/* Sections. A label sits 8px above its own block, blocks 24px apart. */
+/* Sections. Each one is a disclosure: label + count + chevron on one row,
+   block below. A label sits 8px above its own block, blocks 24px apart.
+   Closed sections keep their count visible — the header is the state. */
 .sect{margin-bottom:24px}
-.slbl{display:block;font-size:11px;font-weight:500;color:var(--muted);
-  margin-bottom:8px}
+.sect>summary{list-style:none;cursor:pointer;display:flex;align-items:center;
+  gap:8px;min-height:20px}
+.sect>summary::-webkit-details-marker{display:none}
+.sect>summary:hover .slbl,.sect>summary:hover .sect-chev{color:var(--txt2)}
+.sect>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.slbl{font-size:11px;font-weight:500;color:var(--muted)}
+.sect-n{font-family:var(--font-mono);font-size:11px;color:var(--muted);
+  margin-left:auto;white-space:nowrap}
+.sect-chev{flex-shrink:0;color:var(--muted);transition:transform 140ms var(--ease)}
+.sect[open] .sect-chev{transform:rotate(90deg)}
+.sect-b{padding-top:8px}
 /* Quiet actions in a row: secondary buttons only. The one filled button per
    screen is Upload, before a file is loaded. */
 .sect-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;
@@ -289,14 +300,19 @@ select option{background:var(--panel);color:var(--txt2)}
 .fchips-h::after{content:"";width:24px;height:2px;border-radius:1px;background:var(--border2);
   transition:background 140ms var(--ease)}
 .fchips-h:hover::after,.fchips-h.drag::after{background:var(--accent)}
-.chip{display:inline-flex;align-items:center;height:24px;padding:0 8px;
+.chip{position:relative;display:inline-flex;align-items:center;height:24px;
+  padding:0 8px;
   border-radius:var(--rs);border:1px solid var(--border);font-family:var(--font-mono);
   font-size:11px;cursor:pointer;background:transparent;color:var(--txt);
   user-select:none;transition:background-color 120ms var(--ease),
   border-color 120ms var(--ease),color 120ms var(--ease)}
 .chip:hover{background:var(--raised2);color:var(--txt2)}
 .chip.on{background:var(--sel);border-color:var(--accent);color:var(--txt2)}
-.chip input{display:none}
+/* The checkbox stays focusable (clip, not display:none) so keyboards can
+   reach chips; the chip itself carries the focus ring. */
+.chip input{position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.chip:focus-within{outline:2px solid var(--accent);outline-offset:1px}
 .colf-more{font-size:11px;color:var(--muted);padding:8px 0 0;
   align-items:center;gap:8px;flex-wrap:wrap;display:none}
 .colf-more.on{display:flex}
@@ -321,14 +337,12 @@ select option{background:var(--panel);color:var(--txt2)}
 .empty{text-align:center;padding:24px 16px;color:var(--muted);font-size:12px;
   line-height:1.5}
 
-/* File inspector. A macOS-style fixed-width rail on the right: hairline
-   divider, ledger rows for open files. Collapsing it hands its width back
-   to the detail pane (flex:1), so no width arithmetic is needed. */
+/* File inspector. A rail on the right, 260px by default and resizable by
+   dragging #rp-insp (a .rh handle). Collapsing it hands its width back to
+   the detail pane (flex:1), so no width arithmetic is needed. */
 .pnl-insp{flex:0 0 260px}
 html[data-inspector="collapsed"] .pnl-insp,
 html[data-inspector="collapsed"] #rp-insp{display:none}
-.rp{width:12px;flex-shrink:0;display:flex;align-items:center;justify-content:center}
-.rp::after{content:"";width:2px;height:24px;border-radius:1px;background:var(--border2)}
 .frow{display:grid;grid-template-columns:1fr 24px;gap:8px;align-items:center;
   margin-bottom:8px}
 .fitem{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;
@@ -580,6 +594,44 @@ document.addEventListener('DOMContentLoaded', () => {
   document.body.addEventListener('htmx:afterSwap', syncThemeOpts);
   syncThemeOpts();
 
+  // ── Section accordions ─────────────────────────────────────────────
+  // Only deviations from the server's defaults are stored, so the key
+  // stays small and a new section gets its default without migration.
+  // `toggle` does not bubble → capture phase. Restoring sets `open`
+  // programmatically, which fires `toggle` too, hence the flag.
+  let sectRestoring = false;
+  const readSects = () => {
+    try { return JSON.parse(localStorage.getItem('xv-sects') || '{}'); }
+    catch (_) { return {}; }
+  };
+  function syncSects() {
+    const saved = readSects();
+    sectRestoring = true;
+    document.querySelectorAll('.sect[data-sect]').forEach(d => {
+      const def = d.dataset.def === '1';
+      const want = saved[d.dataset.sect];
+      d.open = want === undefined ? def : want === '1';
+    });
+    sectRestoring = false;
+  }
+  document.addEventListener('toggle', ev => {
+    if (sectRestoring) return;
+    // NOT closest(): a nested .fgrp group toggling would otherwise resolve to
+    // its ancestor section and store that section's state as a deviation.
+    const d = ev.target?.matches?.('.sect[data-sect]') ? ev.target : null;
+    if (!d) return;
+    const saved = readSects();
+    const def = d.dataset.def === '1';
+    // Write only the deviation; an equal-to-default value is dropped.
+    if (d.open === def) delete saved[d.dataset.sect];
+    else saved[d.dataset.sect] = d.open ? '1' : '0';
+    try { localStorage.setItem('xv-sects', JSON.stringify(saved)); } catch (_) {}
+  }, true);
+  // #app swaps and the in-place #saved-view re-render both rebuild
+  // sections at their server defaults; afterSettle is the one that sticks.
+  syncSects();
+  document.body.addEventListener('htmx:afterSettle', syncSects);
+
   // ── File inspector ─────────────────────────────────────────────────
   // Collapse state lives on <html> (see HEAD_JS), outside #app, so full
   // #app swaps never touch it. Handlers are delegated, like everything
@@ -692,20 +744,43 @@ document.addEventListener('DOMContentLoaded', () => {
   // ── Panel resize ─────────────────────────────────────────────────────
   // Delegated like everything else, and panels are looked up FRESH at drag
   // time — full #app swaps replace them, so cached references go stale.
+  // Only the panes on the handle's LEFT get an explicit flex-basis; the
+  // detail pane (#pnl-right, flex:1) always absorbs the difference, so its
+  // width is never stored and stays right after a window resize.
   let drag = null;
   const panels = () => ({
     left: document.getElementById('pnl-left'),
     mid: document.getElementById('pnl-mid'),
     right: document.getElementById('pnl-right'),
+    rail: document.getElementById('pnl-insp'),
   });
+  const MINW = 240;  // .pnl{min-width}
+
+  // #app re-renders the server's default widths, so the user's widths are
+  // re-applied after every settle.
+  const readPanes = () => {
+    try { return JSON.parse(localStorage.getItem('xv-panes') || '{}'); }
+    catch (_) { return {}; }
+  };
+  function syncPanes() {
+    const w = readPanes();
+    const p = panels();
+    for (const k of ['left', 'mid', 'rail']) {
+      if (p[k] && w[k]) p[k].style.flex = `0 0 ${w[k]}px`;
+    }
+  }
+  document.body.addEventListener('htmx:afterSettle', syncPanes);
+  syncPanes();
 
   document.addEventListener('mousedown', ev => {
-    const h = ev.target?.closest?.('#rh1, #rh2');
+    const h = ev.target?.closest?.('#rh1, #rh2, #rp-insp');
     if (!h) return;
     const p = panels();
     if (!p.left || !p.mid || !p.right) return;
+    if (h.id === 'rp-insp' && !p.rail) return;
     drag = { h, x: ev.clientX,
-      lw: p.left.offsetWidth, mw: p.mid.offsetWidth, rw: p.right.offsetWidth };
+      lw: p.left.offsetWidth, mw: p.mid.offsetWidth, rw: p.right.offsetWidth,
+      iw: p.rail ? p.rail.offsetWidth : 0 };
     h.classList.add('drag');
     document.body.style.cursor = 'col-resize';
     ev.preventDefault();
@@ -718,24 +793,33 @@ document.addEventListener('DOMContentLoaded', () => {
     if (drag.h.id === 'rh1') {
       // Drag right → left wider; the middle pane absorbs the delta so the
       // total width stays constant.
-      const nw = Math.max(240, Math.min(drag.lw + drag.mw - 240, drag.lw + dx));
+      const nw = Math.max(MINW, Math.min(drag.lw + drag.mw - MINW, drag.lw + dx));
       p.left.style.flex = `0 0 ${nw}px`;
       p.mid.style.flex = `0 0 ${drag.lw + drag.mw - nw}px`;
+    } else if (drag.h.id === 'rh2') {
+      // rh2 sits at the middle pane's right edge: dragging right widens the
+      // middle pane and the detail pane (flex:1) gives up the same amount.
+      const nw = Math.max(MINW, Math.min(drag.mw + drag.rw - MINW, drag.mw + dx));
+      p.mid.style.flex = `0 0 ${nw}px`;
     } else {
-      // rh2 sits at the right pane's LEFT edge: dragging right must SHRINK
-      // the right pane (rw - dx). The middle pane absorbs the delta.
-      const nw = Math.max(240, Math.min(drag.rw + drag.mw - 240, drag.rw - dx));
-      p.right.style.flex = `0 0 ${nw}px`;
-      p.mid.style.flex = `0 0 ${drag.rw + drag.mw - nw}px`;
+      // rp-insp sits at the rail's LEFT edge: dragging right must SHRINK the
+      // rail, and the detail pane absorbs it.
+      const nw = Math.max(MINW, Math.min(drag.iw + drag.rw - MINW, drag.iw - dx));
+      p.rail.style.flex = `0 0 ${nw}px`;
     }
   });
 
   document.addEventListener('mouseup', () => {
-    if (drag) {
-      drag.h.classList.remove('drag');
-      document.body.style.cursor = '';
-      drag = null;
-    }
+    if (!drag) return;
+    drag.h.classList.remove('drag');
+    document.body.style.cursor = '';
+    drag = null;
+    const p = panels();
+    const w = {
+      left: p.left?.offsetWidth, mid: p.mid?.offsetWidth,
+      rail: p.rail?.offsetWidth,
+    };
+    try { localStorage.setItem('xv-panes', JSON.stringify(w)); } catch (_) {}
   });
 
   // ── Chip-box vertical resize ───────────────────────────────────────
@@ -1103,8 +1187,26 @@ def filt():
 # Components
 # ═══════════════════════════════════════════════════════════════════════════
 
-def sect(lbl, *ch):
-    return Div(Span(lbl, cls="slbl"), *ch, cls="sect")
+# Sections open by default. The four that are pure configuration — which
+# sheet, which columns, which filters — start shut so the sidebar fits;
+# the user's own toggles are remembered in localStorage['xv-sects'].
+OPEN_BY_DEFAULT = {"File", "Title column", "Subtitle column", "Search",
+                   "Saved view", "Export"}
+
+
+def sect(lbl, *ch, n=None):
+    """A sidebar section as a disclosure. `data-sect` is the label, unique
+    across the sidebar, and doubles as the localStorage key for open state.
+    `n` is the quiet right-aligned count that keeps the header informative
+    while the section is shut."""
+    return Details(
+        Summary(Span(lbl, cls="slbl"),
+                *( [Span(n, cls="sect-n")] if n else [] ),
+                icon("chev", 16, cls="sect-chev")),
+        Div(*ch, cls="sect-b"),
+        cls="sect", data_sect=lbl,
+        **({"data_def": "1"} if lbl in OPEN_BY_DEFAULT else {}),
+        **({"open": True} if lbl in OPEN_BY_DEFAULT else {}))
 
 
 # ── Icons ─────────────────────────────────────────────────────────────────
@@ -1163,11 +1265,18 @@ def _settings(size):
                   "H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1Z"),
         size=size)
 
-_ICONS = {"file": _file, "upload": _upload, "alert": _alert,
-          "table": _table, "settings": _settings, "x": _x, "panel": _panel}
+def _chev(size):
+    # lucide "chevron-right" — rotates 90deg when its section is open
+    return _svg(SvgPath(d="m9 6 6 6-6 6"), size=size)
 
-def icon(name, size=20):
-    return _ICONS[name](size)
+_ICONS = {"file": _file, "upload": _upload, "alert": _alert,
+          "table": _table, "settings": _settings, "x": _x, "panel": _panel,
+          "chev": _chev}
+
+def icon(name, size=20, cls=""):
+    el = _ICONS[name](size)
+    if cls: el.attrs["class"] = cls
+    return el
 
 def upload():
     loaded = S["filename"] != ""
@@ -1294,6 +1403,7 @@ def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=
     search = [Input(type="search", id="fc-search", placeholder="Search columns",
                     autocomplete="off", aria_label="Search columns", cls="mb4")] \
         if with_search else []
+    # Header count survives the section being shut: it is the state.
     return Div(sect(title,
         *search,
         Form(
@@ -1309,6 +1419,7 @@ def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=
             hx_post=hx_post, hx_target=hx_target,
             **({"hx_swap": swap} if swap else {}),
         ),
+        n=f"{len(chosen)} of {len(S['cols'])}",
     ), id=box_id)
 
 def detail_pick():
@@ -1550,11 +1661,20 @@ def layout(f=None):
             Div(
                 upload(), sheets(), title_pick(), sub_pick(), search_box(),
                 detail_pick(), filter_pick(), saved_view_section(), export_section(),
-                Div(
-                    Span("Filters", cls="slbl"),
-                    Div(col_filters(), id="col-filters", style=FILTERS_STYLE),
-                    style="flex:1;display:flex;flex-direction:column;min-height:0;",
-                ),
+                # Filters is the one section not built by sect(): its body
+                # #col-filters is re-rendered on its own by /cfg (OOB) and
+                # /cfg/filter-cols, so the disclosure wrapper stays OUTSIDE
+                # the swap target — same reason <summary> stays out of a
+                # .fgrp's swapped innerHTML.
+                Details(
+                    Summary(Span("Filters", cls="slbl"),
+                            *( [Span(f"{len(S['flt']) + len(S['ft'])} on",
+                                     cls="sect-n")]
+                               if S["flt"] or S["ft"] else [] ),
+                            icon("chev", 16, cls="sect-chev")),
+                    Div(Div(col_filters(), id="col-filters", style=FILTERS_STYLE),
+                        cls="sect-b"),
+                    cls="sect", data_sect="Filters"),
                 cls="pnb", id="sidebar"),
             cls="pnl", style="flex:0 0 260px;", id="pnl-left"),
         # ── Resize handle ──────────────────────────────────────────────
@@ -1574,8 +1694,8 @@ def layout(f=None):
             Div(Span("Details", cls="ptitle"), cls="pnh"),
             Div(detail_view(S["sel"]), cls="pnb", id="detail"),
             cls="pnl", style="flex:1;", id="pnl-right"),
-        # ── Inspector: open files (fixed-width, macOS-style rail) ─────
-        Div(cls="rp", id="rp-insp", role="separator", aria_orientation="vertical"),
+        # ── Inspector: open files (resizable rail on the right) ────────
+        Div(cls="rh", id="rp-insp", role="separator", aria_orientation="vertical"),
         Div(
             Div(Span("Files", cls="ptitle"),
                 Span(f"{len(open_files())} of {MAX_FILES}", cls="sig-dim"),
