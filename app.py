@@ -817,7 +817,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const p = panels();
     const w = {
       left: p.left?.offsetWidth, mid: p.mid?.offsetWidth,
-      rail: p.rail?.offsetWidth,
+      // A collapsed rail has offsetWidth 0 — keep the real stored width
+      // instead of overwriting it with a number no drag produced.
+      rail: p.rail?.offsetWidth || readPanes().rail,
     };
     try { localStorage.setItem('xv-panes', JSON.stringify(w)); } catch (_) {}
   });

@@ -10,7 +10,10 @@ rows as CSV or Excel. One Python file, FastHTML + HTMX + pandas.
 
 - Upload `.xlsx`, `.xls`, or `.csv` — browse every sheet
 - Keep up to 8 files open at once and switch between them in the Files
-  inspector on the right (`Ctrl`/`⌘` + `I` to collapse it, `[` / `]` to cycle)
+  inspector on the right — drag its divider to resize, `Ctrl`/`⌘` + `I` to
+  collapse it, `[` / `]` to cycle
+- Sidebar sections collapse; pane widths and which sections you leave open
+  are remembered in your browser
 - Search across the whole sheet, filter columns with checkboxes or text
 - Pick which columns show in the detail pane
 - Save a view per file and sheet; it comes back when you open the file again
