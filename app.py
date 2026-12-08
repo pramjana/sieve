@@ -246,7 +246,7 @@ select option{background:var(--panel);color:var(--txt2)}
 
 /* Ledger rows. The signature: one mono record-number gutter, right-aligned,
    identical in every row. */
-.rlist{display:flex;flex-direction:column;gap:2px}
+.rlist{display:flex;flex-direction:column;gap:4px}
 .rcard{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;
   align-items:baseline;padding:8px 12px;border-radius:var(--rs);
   border:1px solid transparent;cursor:pointer;
@@ -278,10 +278,17 @@ select option{background:var(--panel);color:var(--txt2)}
   color:var(--txt2);line-height:1.5;min-height:18px}
 .dcell .val:empty::before{content:"\2014";color:var(--muted)}
 .dhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.copy-btn{flex-shrink:0;height:20px;padding:0 6px;border:1px solid var(--border);border-radius:4px;
+.copy-btn{flex-shrink:0;height:20px;padding:0 6px;border:1px solid var(--border);border-radius:var(--rs);
   background:transparent;color:var(--muted);font-family:inherit;font-size:11px;
   cursor:pointer;transition:border-color 120ms var(--ease),color 120ms var(--ease)}
 .copy-btn:hover,.copy-btn:focus-visible{border-color:var(--border2);color:var(--txt2)}
+/* One Detail pane holds one Copy per field, so five identical buttons at rest
+   make the grid read as repetition instead of values. Quiet until the cell is
+   hovered or keyboard-focused — it stays in the DOM, so Tab still reaches it. */
+.dcell .copy-btn{opacity:0;transition:opacity 120ms var(--ease),
+  border-color 120ms var(--ease),color 120ms var(--ease)}
+.dcell:hover .copy-btn,.dcell:focus-within .copy-btn{opacity:1}
+@media (prefers-reduced-motion:reduce){.dcell .copy-btn{transition:none}}
 
 /* Chips */
 .fgrp{margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--border);
@@ -304,7 +311,7 @@ select option{background:var(--panel);color:var(--txt2)}
 .fchips{display:flex;flex-wrap:wrap;gap:4px;overflow-y:auto;max-height:60vh}
 .fchips.tall{height:180px;min-height:48px}
 .fchips-h{height:12px;margin:2px 0 4px;cursor:row-resize;display:flex;
-  align-items:center;justify-content:center;flex-shrink:0;border-radius:4px}
+  align-items:center;justify-content:center;flex-shrink:0;border-radius:var(--rs)}
 .fchips-h::after{content:"";width:24px;height:2px;border-radius:1px;background:var(--border2);
   transition:background 140ms var(--ease)}
 .fchips-h:hover::after,.fchips-h.drag::after{background:var(--accent)}
@@ -897,12 +904,16 @@ document.addEventListener('DOMContentLoaded', () => {
 HEAD_JS = ("var PANE_KEYS=[['inspector','xv-inspector'],['left','xv-leftbar']];"
            "try{var ok=['dark','light','frost','midnight'];"
            "var t=localStorage.getItem('xv-theme');"
-           "if(ok.indexOf(t)<0)t='frost';"
+           # No stored choice: follow the OS, so the first paint is the
+           # product's own palette for that setting (Ink/Paper), not a theme
+           # nobody picked. A choice in the popover always wins.
+           "if(ok.indexOf(t)<0)t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';"
            "document.documentElement.setAttribute('data-theme',t);"
            "PANE_KEYS.forEach(function(p){"
            "document.documentElement.setAttribute('data-'+p[0],"
            "localStorage.getItem(p[1])==='collapsed'?'collapsed':'open');});}catch(e){"
-           "document.documentElement.setAttribute('data-theme','frost');"
+           # matchMedia or storage unavailable: :root is already Ink.
+           "document.documentElement.setAttribute('data-theme','dark');"
            "PANE_KEYS.forEach(function(p){"
            "document.documentElement.setAttribute('data-'+p[0],'open');})}")
 
@@ -1806,10 +1817,12 @@ def detail_view(row_i):
 # ═══════════════════════════════════════════════════════════════════════════
 
 THEMES = {  # data-theme key: (display name, popover swatch panel bg, swatch accent)
+    # The two swatch colors are the theme's actual --panel and --accent tokens,
+    # so the picker shows what the theme really paints.
     "dark":     ("Ink",       "#1a1917", "#c9a45c"),
-    "light":    ("Paper",     "#fdfbf7", "#8a6a1f"),
-    "frost":    ("Frost",     "#ffffff", "#0b62c4"),
-    "midnight": ("Midnight",  "#161719", "#3f8ae0"),
+    "light":    ("Paper",     "#fdfbf7", "#7d601c"),
+    "frost":    ("Frost",     "#ffffff", "#0a57ae"),
+    "midnight": ("Midnight",  "#161719", "#4d93e2"),
 }
 
 def settings_pop():
