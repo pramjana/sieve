@@ -246,9 +246,21 @@ class StateConsistencyTests(unittest.TestCase):
         self.assertIn('[data-theme="frost"]', app.CSS)
         self.assertIn('[data-theme="midnight"]', app.CSS)
 
-    def test_head_js_defaults_to_frost(self):
-        self.assertIn("'frost'", app.HEAD_JS)
+    def test_head_js_theme_follows_the_os_when_unset(self):
+        """No stored xv-theme → prefers-color-scheme picks Ink or Paper, the
+        product's own palettes. Frost stays selectable, not the default."""
+        self.assertIn("prefers-color-scheme: dark", app.HEAD_JS)
         self.assertIn("ok.indexOf(t)<0", app.HEAD_JS)
+        self.assertNotIn("t='frost'", app.HEAD_JS)
+        # The catch branch still names a theme: :root is already Ink.
+        self.assertIn("'data-theme','dark'", app.HEAD_JS)
+
+    def test_copy_button_is_quiet_until_the_cell_is_engaged(self):
+        """Detail's per-field Copy buttons stay in the DOM for keyboards but
+        fade in on hover/focus, so five fields do not read as five buttons."""
+        self.assertIn(".dcell .copy-btn{opacity:0", app.CSS)
+        self.assertIn(".dcell:hover .copy-btn,.dcell:focus-within .copy-btn{opacity:1}",
+                      app.CSS)
 
     # ── Collapsible sections ───────────────────────────────────────────
     def test_section_defaults_open_and_closed(self):
