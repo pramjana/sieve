@@ -1011,7 +1011,7 @@ def new_state(**kw):
         df=None, all_dfs={}, sheets=[], sheet="",
         filename="", cols=[], tc="", sc="",
         dc=[], fc=[], flt={}, ft={}, search="", sel=None, error=None,
-        view_restored=False, sort="", sort_dir="asc", dc_az=False,
+        view_restored=False, sort="", sort_dir="asc", dc_az=False, dates=[],
     )
     st.update(kw)
     return st
@@ -1055,7 +1055,7 @@ FILTERS_STYLE = "overflow-y:auto;flex:1;"
 FC_DEFAULT = 10  # filterable columns auto-selected on load; user picks via picker
 # Per-file/sheet saved views (explicit Save, auto-restore on upload/sheet).
 # Module constant so tests can redirect it. Structure:
-#   { filename: { sheet: {tc,sc,dc,fc,flt,ft,search,sort,sort_dir,dc_az,saved_at} } }
+#   { filename: { sheet: {tc,sc,dc,fc,flt,ft,search,sort,sort_dir,dc_az,dates,saved_at} } }
 # Filename is only ever a JSON dict key, never a filesystem path.
 VIEWS_FILE = Path(__file__).resolve().parent / "saved_views.json"
 
@@ -1085,6 +1085,7 @@ def current_view():
             "flt": {c: sorted(v) for c, v in S["flt"].items()},
             "ft": dict(S["ft"]), "search": S["search"],
             "sort": S["sort"], "sort_dir": S["sort_dir"], "dc_az": S["dc_az"],
+            "dates": list(S["dates"]),
             "saved_at": time.strftime("%Y-%m-%d %H:%M")}
 
 def apply_view(view, st=None):
@@ -1109,6 +1110,10 @@ def apply_view(view, st=None):
     st["sort"] = s if s and s in cols else ""
     st["sort_dir"] = view.get("sort_dir") if view.get("sort_dir") in ("asc", "desc") else "asc"
     st["dc_az"] = bool(view.get("dc_az", False))
+    # Views saved before dates existed have no dates key: keep what this sheet
+    # detected. An explicit key means the user's own correction, so it wins.
+    if "dates" in view:
+        st["dates"] = [c for c in (view.get("dates") or []) if c in cols]
     st["sel"] = None
 
 _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -1140,8 +1145,12 @@ def export_response(fmt):
     cd = f"attachment; filename*=UTF-8''{quote(export_filename(fmt))}"
     return Response(body, media_type=media, headers={"Content-Disposition": cd})
 
-def sv(v):
-    return "" if pd.isna(v) else str(v)
+def sv(v, date=False):
+    """Cell text. `date` renders the value through the same formatter the
+    filter chips and search use, so what you read is what you can match."""
+    if pd.isna(v):
+        return ""
+    return date_fmt(v) if date else str(v)
 
 def unmangle(v):
     """Undo the newline rewrite every browser applies to submitted form data.
@@ -1162,6 +1171,60 @@ def form_cols(form, key):
 def normalize_df(df):
     """Give every loaded sheet a stable, unique row id for the session."""
     return df.reset_index(drop=True)
+
+# Three date components with a dash or a slash, optional time: "2026-12-08",
+# "3/1/2026", "2026-12-08 14:30". One component ("2024", "1001") is never a
+# date, and the day part rules out "2024-13" too. Every alternative is
+# anchored at both ends, so Series.str.match is a full match.
+_DATE_RE = re.compile(r"^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$|"
+                      r"^\d{1,4}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$")
+
+def looks_date(series, cap=200):
+    """A column is a date column when Excel already made it one, or when every
+    non-blank value in the first `cap` rows looks like a date and parses as
+    one. `cap` keeps a 400-column sheet cheap: recognition is a hint, and the
+    Date columns section is where the user corrects it."""
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return True
+    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        return False
+    vals = series.dropna().head(cap).astype(str)
+    if vals.empty or not all(_DATE_RE.match(v) for v in vals):
+        return False
+    # format="mixed" is required: a column holding both "2026-12-08" and
+    # "2026-12-08 14:30" raises "unconverted data remains" without it.
+    return not pd.to_datetime(vals, format="mixed", errors="coerce").isna().any()
+
+def date_cols(df):
+    return [c for c in df.columns if looks_date(df[c])]
+
+def date_text(series):
+    """One column as canonical date text: YYYY-MM-DD, or YYYY-MM-DD HH:MM:SS
+    when the value carries a time. Values that do not look like a date keep
+    their own text, so a manual Date-columns flag can never mangle a column.
+
+    This is the single rendering shared by the filter chips, filt()'s
+    comparisons, search and the Detail pane — chips and comparison used to
+    disagree ("2026-12-08 00:00:00" vs "2026-12-08"), so a date column's chips
+    matched nothing."""
+    s = series.astype(str)
+    d = pd.to_datetime(s.where(s.str.match(_DATE_RE.pattern)),
+                       format="mixed", errors="coerce")
+    day = d.dt.strftime("%Y-%m-%d")
+    stamp = d.dt.strftime("%Y-%m-%d %H:%M:%S")
+    v = day.where(d.dt.normalize() == d, stamp)
+    return s.where(d.isna(), v)
+
+def date_fmt(v):
+    """date_text for a single cell (Detail pane, card title/subtitle)."""
+    if pd.isna(v):
+        return ""
+    s = str(v)
+    d = (pd.to_datetime(s, format="mixed", errors="coerce")
+         if _DATE_RE.match(s) else pd.NaT)
+    if pd.isna(d):
+        return s
+    return d.strftime("%Y-%m-%d" if d.normalize() == d else "%Y-%m-%d %H:%M:%S")
 
 def load_state(filename, data):
     """Parse one upload into a fresh file state. Returns (state, None) or
@@ -1189,6 +1252,7 @@ def load_state(filename, data):
     st["sheet"] = st["sheets"][0]
     st["df"] = st["all_dfs"][st["sheet"]]
     st["cols"] = list(st["df"].columns)
+    st["dates"] = date_cols(st["df"])
     st["tc"] = st["cols"][0] if st["cols"] else ""
     st["sc"] = st["cols"][1] if len(st["cols"]) > 1 else ""
     st["dc"] = st["cols"][:DC_DEFAULT]
@@ -1207,17 +1271,31 @@ def filt():
     if S["df"] is None:
         return pd.DataFrame()
     r = S["df"]
+
+    # A date column is compared through its canonical text, so the chips, the
+    # text filter and search all match what the user sees. Memoized, and only
+    # for columns a condition actually reads, so an unfiltered view pays
+    # nothing for recognition.
+    texts = {}
+
+    def shown(col):
+        t = texts.get(col)
+        if t is None:
+            t = texts[col] = (date_text(r[col]) if col in S["dates"]
+                              else r[col].astype(str))
+        return t
+
     mask = pd.Series(True, index=r.index)
     q = S["search"].strip().lower()
     if q:
         search_mask = pd.Series(False, index=r.index)
         for c in r.columns:
-            search_mask |= r[c].astype(str).str.lower().str.contains(q, na=False, regex=False)
+            search_mask |= shown(c).str.lower().str.contains(q, na=False, regex=False)
         mask &= search_mask
     for col, vals in S["flt"].items():
         if col in r.columns and vals:
             sel = {unmangle(v) for v in vals}
-            hit = r[col].astype(str).isin(sel)
+            hit = shown(col).isin(sel)
             # Blank rows are unmatchable through astype(str) (NaN → "nan"
             # only exists after the mask is built), so the sentinel chip has
             # to test the real thing. isna() covers NaT for dates too.
@@ -1226,15 +1304,20 @@ def filt():
             mask &= hit
     for col, txt in S["ft"].items():
         if col in r.columns and txt:
-            mask &= r[col].astype(str).str.lower().str.contains(txt.lower(), na=False, regex=False)
+            mask &= shown(col).str.lower().str.contains(txt.lower(), na=False, regex=False)
     r = r.loc[mask]
     # Sort the filtered rows, not the cards: one change here reaches the card
     # list, both counts and the exports. kind="stable" keeps sheet order for
     # ties; na_position stays "last" in both directions so blanks never jump
     # to the top under Z → A.
     if S["sort"] in r.columns:
+        # A date column sorts by date, not by string, so "1/2/2026" comes
+        # after "10/1/2025". Unparseable values become NaT under the key and
+        # land last, which is where blanks already go.
+        key = ((lambda s: pd.to_datetime(s, format="mixed", errors="coerce"))
+               if S["sort"] in S["dates"] else None)
         r = r.sort_values(by=S["sort"], ascending=S["sort_dir"] != "desc",
-                          kind="stable", na_position="last")
+                          kind="stable", na_position="last", key=key)
     return r
 
 
@@ -1516,6 +1599,15 @@ def filter_pick(oob=False):
                         "/cfg/filter-cols", "#col-filters",
                         swap="outerHTML", with_search=True, oob=oob)
 
+def date_pick(oob=False):
+    """Which columns count as dates. Auto-detected on load; this is where the
+    user corrects it. Only read paths change — the DataFrame keeps its values,
+    so exports stay exactly as the file had them."""
+    if S["df"] is None or not S["cols"]:
+        return Div(id="date-pick", **({"hx_swap_oob": "true"} if oob else {}))
+    return _chip_picker("Date columns", "dates", "date-pick",
+                        "/cfg/date-cols", "#main-wrap", swap="outerHTML", oob=oob)
+
 def saved_view_section():
     """Save/Update/Forget the view for the CURRENT file+sheet; the endpoints
     re-render this section in place (outerHTML swap on #saved-view)."""
@@ -1603,7 +1695,13 @@ def filter_group_body(idx, col):
     cv = S["flt"].get(col, set())
     ct = S["ft"].get(col, "")
     if n <= TH:
-        vals = sorted(S["df"][col].dropna().unique()[:100], key=lambda x: str(x))
+        if col in S["dates"]:
+            # Chips carry the canonical date text, which is exactly what filt()
+            # compares against, and they order by date rather than by string.
+            vals = sorted(date_text(S["df"][col].dropna()).unique(),
+                          key=lambda t: pd.to_datetime(t, format="mixed", errors="coerce"))
+        else:
+            vals = sorted(S["df"][col].dropna().unique()[:100], key=lambda x: str(x))
         labels = [(str(v), str(v)) for v in vals]
         # dropna() above means empty cells get no chip at all, so blank rows
         # can never be filtered — offer one explicitly.
@@ -1636,8 +1734,8 @@ def row_cards(df):
     cap = min(len(df), MAX_ROWS)
     cards = []
     for row_id, row in df.head(cap).iterrows():
-        t = sv(row.get(S["tc"], "")) or f"Row {row_id + 1}"
-        sub = sv(row.get(S["sc"], "")) if S["sc"] else ""
+        t = sv(row.get(S["tc"], ""), S["tc"] in S["dates"]) or f"Row {row_id + 1}"
+        sub = sv(row.get(S["sc"], ""), S["sc"] in S["dates"]) if S["sc"] else ""
         sub_el = Div(sub, cls="rsub") if sub else Div()
         sel = " sel" if S["sel"] == row_id else ""
         # The record number sits in its own gutter, like a ledger line.
@@ -1687,7 +1785,7 @@ def detail_view(row_i):
     row = S["df"].loc[row_i]
     cells = []
     for c in sorted(S["dc"], key=str.casefold) if S["dc_az"] else S["dc"]:
-        value = sv(row.get(c, ""))
+        value = sv(row.get(c, ""), c in S["dates"])
         cells.append(Div(
             Div(Div(c, cls="lbl", title=c), Button("Copy", type="button", cls="copy-btn",
                                            data_copy_value=value, title=f"Copy {c}"), cls="dhead"),
@@ -1696,7 +1794,7 @@ def detail_view(row_i):
         cells = [P("No detail columns selected", cls="empty")]
     # Same gutter number as the row list, then the record's own title — the
     # "Row N" text would just repeat the number.
-    title = sv(row.get(S["tc"], "")) or f"Row {row_i + 1}"
+    title = sv(row.get(S["tc"], ""), S["tc"] in S["dates"]) or f"Row {row_i + 1}"
     return Div(
         Div(Span(str(row_i + 1), cls="dno"), H4(title, cls="dtitle"),
             cls="dhead-row"),
@@ -1750,7 +1848,8 @@ def layout(f=None):
                 cls="pnh"),
             Div(
                 upload(), sheets(), title_pick(), sub_pick(), search_box(),
-                sort_pick(), detail_pick(), filter_pick(), saved_view_section(), export_section(),
+                sort_pick(), date_pick(), detail_pick(), filter_pick(),
+                saved_view_section(), export_section(),
                 # Filters is the one section not built by sect(): its body
                 # #col-filters is re-rendered on its own by /cfg (OOB) and
                 # /cfg/filter-cols, so the disclosure wrapper stays OUTSIDE
@@ -1920,6 +2019,7 @@ def post(s: str):
     S["sheet"] = s
     S["df"] = S["all_dfs"][s]
     S["cols"] = list(S["df"].columns)
+    S["dates"] = date_cols(S["df"])
     S["tc"] = S["cols"][0] if S["cols"] else ""
     S["sc"] = S["cols"][1] if len(S["cols"]) > 1 else ""
     S["dc"] = S["cols"][:DC_DEFAULT]
@@ -1984,6 +2084,26 @@ async def post(req: Request):
         S["fc"] = [c for c in S["cols"] if c in chosen]  # stable column order
     return (Div(col_filters(), id="col-filters", style=FILTERS_STYLE),
             filter_pick(oob=True))
+
+@rt("/cfg/date-cols", methods=["POST"])
+async def post(req: Request):
+    """Correct which columns are dates. Re-renders rows, the Detail pane and
+    the filter groups, because a column's canonical text is what chips and
+    text filters compare against."""
+    form = await req.form()
+    if form.get("dates_present") is not None:
+        chosen = set(form_cols(form, "dates"))
+        # A filter value saved as plain text cannot match once the column is
+        # read as dates (and the other way round), so a column whose date-ness
+        # just changed loses its stale selection instead of silently matching
+        # the wrong rows — same rule as /cfg/filter-cols.
+        for c in set(S["dates"]) ^ chosen:
+            S["flt"].pop(c, None); S["ft"].pop(c, None)
+        S["dates"] = [c for c in S["cols"] if c in chosen]
+    return (*row_refresh(),
+            Div(col_filters(), id="col-filters", style=FILTERS_STYLE,
+                hx_swap_oob="true"),
+            date_pick(oob=True))
 
 @rt("/apply", methods=["POST"])
 async def post(req: Request):
