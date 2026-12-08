@@ -1842,8 +1842,9 @@ def layout(f=None):
         Div(
             Div(Span("Sieve", cls="stitle"),
                 P(S["sheet"], cls="ssub") if S["sheet"] else Div(),
-                pane_btn("inspector", "Toggle file inspector",
-                         "Files inspector (Ctrl/⌘ + I)", "Ctrl+I"),
+                # No inspector toggle here: this header is inside the sidebar
+                # that the middle bar already collapses, so a second one would
+                # hide itself. Details' header owns the Files rail.
                 *settings_pop(),
                 cls="pnh"),
             Div(

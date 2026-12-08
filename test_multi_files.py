@@ -137,13 +137,14 @@ class MultiFileTests(unittest.TestCase):
         self.assertIn("'xv-inspector'", app.HEAD_JS)
 
     def test_pane_toggles_are_data_pane_not_ids(self):
-        """The inspector toggle exists twice (sidebar head + Details head),
-        so it is keyed by data-pane; an id could only ever match one of them
-        and the JS would desync the other's aria-expanded."""
+        """Each pane has exactly one toggle, in a pane that never collapses:
+        the sidebar header's inspector button was dropped as redundant, and
+        the sidebar itself is toggled from the row-cards bar. Buttons are
+        keyed by data-pane, not id, so aria-expanded cannot desync."""
         self.upload([("a.csv", csv_bytes("Alpha"))])
         html = to_xml(app.layout())
-        self.assertEqual(html.count('data-pane="inspector"'), 2)
-        self.assertIn('data-pane="left"', html)
+        self.assertEqual(html.count('data-pane="inspector"'), 1)
+        self.assertEqual(html.count('data-pane="left"'), 1)
         self.assertIn('aria-controls="pnl-left"', html)
         self.assertIn('html[data-left="collapsed"] #pnl-left', app.CSS)
         self.assertIn("'xv-leftbar'", app.HEAD_JS)
