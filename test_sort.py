@@ -41,7 +41,7 @@ class SortTests(unittest.TestCase):
             sheet="Sheet1", filename="demo.csv", cols=list(frame.columns),
             tc="Name", sc="Note", dc=list(frame.columns), fc=list(frame.columns),
             flt={}, ft={}, search="", sel=None, error=None, view_restored=False,
-            sort="", sort_dir="asc", dc_az=False,
+            sort="", sort_dir="asc", dc_az=False, dates=[],
         )
         self.client = TestClient(app.app)
         self.htmx = {"HX-Request": "true"}
