@@ -336,6 +336,7 @@ select option{background:var(--panel);color:var(--txt2)}
   padding:0 16px;height:56px;
   border-bottom:1px solid var(--border);flex-shrink:0}
 .rbar .count{color:var(--txt2)}
+.rbar .rgroup{display:flex;align-items:center;gap:10px;min-width:0}
 .rbar span{display:flex;align-items:center;gap:6px;min-width:0;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -355,6 +356,12 @@ select option{background:var(--panel);color:var(--txt2)}
 .pnl-insp{flex:0 0 260px}
 html[data-inspector="collapsed"] .pnl-insp,
 html[data-inspector="collapsed"] #rp-insp{display:none}
+/* Sidebar. Same trick: the pane and its handle (#rh1 — a handle for a
+   hidden pane is a dead target) both go, and #pnl-right (flex:1) absorbs
+   the width, so no arithmetic. The stored width in xv-panes is untouched,
+   so the sidebar comes back at the width it was dragged to. */
+html[data-left="collapsed"] #pnl-left,
+html[data-left="collapsed"] #rh1{display:none}
 .frow{display:grid;grid-template-columns:1fr 24px;gap:8px;align-items:center;
   margin-bottom:8px}
 .fitem{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:8px;
@@ -644,24 +651,35 @@ document.addEventListener('DOMContentLoaded', () => {
   syncSects();
   document.body.addEventListener('htmx:afterSettle', syncSects);
 
-  // ── File inspector ─────────────────────────────────────────────────
-  // Collapse state lives on <html> (see HEAD_JS), outside #app, so full
-  // #app swaps never touch it. Handlers are delegated, like everything
-  // else, because #app swaps replace the toggle button.
-  const inspectorOpen = () => document.documentElement.dataset.inspector !== 'collapsed';
-  function syncInspectorBtn() {
-    const b = document.getElementById('insp-btn');
-    if (b) b.setAttribute('aria-expanded', inspectorOpen() ? 'true' : 'false');
+  // ── Collapsible panes ──────────────────────────────────────────────
+  // The Files rail and the sidebar collapse the same way: state on <html>
+  // (see HEAD_JS) and in localStorage, outside #app, so full #app swaps
+  // never touch it. Handlers are delegated, like everything else, because
+  // #app swaps replace the toggle buttons. Every pane has its toggle in a
+  // pane that is always visible, so a collapsed pane is never stuck.
+  const PANES = {};
+  PANE_KEYS.forEach(p => { PANES[p[0]] = p; });
+  const paneOpen = n => document.documentElement.dataset[PANES[n][0]] !== 'collapsed';
+  function syncPaneBtns() {
+    // [data-pane] buttons live in swapped panes: re-sync aria-expanded after
+    // every swap so both inspector toggles tell the truth.
+    document.querySelectorAll('[data-pane]').forEach(b => {
+      if (PANES[b.dataset.pane])
+        b.setAttribute('aria-expanded', paneOpen(b.dataset.pane) ? 'true' : 'false');
+    });
   }
-  function setInspector(open) {
-    document.documentElement.dataset.inspector = open ? 'open' : 'collapsed';
-    try { localStorage.setItem('xv-inspector', open ? 'open' : 'collapsed'); } catch (_) {}
-    syncInspectorBtn();
+  function setPane(n, open) {
+    document.documentElement.dataset[PANES[n][0]] = open ? 'open' : 'collapsed';
+    try { localStorage.setItem(PANES[n][1], open ? 'open' : 'collapsed'); } catch (_) {}
+    syncPaneBtns();
   }
-  syncInspectorBtn();
-  document.body.addEventListener('htmx:afterSwap', syncInspectorBtn);
+  syncPaneBtns();
+  document.body.addEventListener('htmx:afterSwap', syncPaneBtns);
   document.addEventListener('click', ev => {
-    if (ev.target.closest('#insp-btn')) setInspector(!inspectorOpen());
+    const b = ev.target.closest?.('[data-pane]');
+    if (!b || !PANES[b.dataset.pane]) return;
+    const n = b.dataset.pane;
+    setPane(n, !paneOpen(n));
   });
   document.addEventListener('keydown', ev => {
     // ⌘I / Ctrl+I toggles the rail, macOS-style. [ ] cycle open files.
@@ -669,11 +687,11 @@ document.addEventListener('DOMContentLoaded', () => {
       if (ev.key.toLowerCase() !== 'i') return;
       if (ev.target?.matches?.('input,textarea,select')) return;
       ev.preventDefault();
-      setInspector(!inspectorOpen());
+      setPane('inspector', !paneOpen('inspector'));
       return;
     }
     if (ev.key !== '[' && ev.key !== ']') return;
-    if (ev.target?.matches?.('input,textarea,select') || !inspectorOpen()) return;
+    if (ev.target?.matches?.('input,textarea,select') || !paneOpen('inspector')) return;
     const items = [...document.querySelectorAll('#file-items .fitem')];
     if (!items.length) return;
     const cur = items.findIndex(el => el.classList.contains('on'));
@@ -873,15 +891,20 @@ document.addEventListener('DOMContentLoaded', () => {
 # App + State
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Runs before first paint so the stored theme never flashes the wrong palette.
-HEAD_JS = ("try{var ok=['dark','light','frost','midnight'];"
+# Runs before first paint so the stored theme and the stored collapsed panes
+# never flash the wrong layout. PANE_KEYS (attribute, localStorage key) is the
+# one pane table; the body script below reads the same global.
+HEAD_JS = ("var PANE_KEYS=[['inspector','xv-inspector'],['left','xv-leftbar']];"
+           "try{var ok=['dark','light','frost','midnight'];"
            "var t=localStorage.getItem('xv-theme');"
            "if(ok.indexOf(t)<0)t='frost';"
            "document.documentElement.setAttribute('data-theme',t);"
-           "document.documentElement.setAttribute('data-inspector',"
-           "localStorage.getItem('xv-inspector')==='collapsed'?'collapsed':'open');}catch(e){"
+           "PANE_KEYS.forEach(function(p){"
+           "document.documentElement.setAttribute('data-'+p[0],"
+           "localStorage.getItem(p[1])==='collapsed'?'collapsed':'open');});}catch(e){"
            "document.documentElement.setAttribute('data-theme','frost');"
-           "document.documentElement.setAttribute('data-inspector','open');}")
+           "PANE_KEYS.forEach(function(p){"
+           "document.documentElement.setAttribute('data-'+p[0],'open');})}")
 
 # htmx vendored (was fasthtml's htmxsrc → jsdelivr CDN): no runtime
 # third-party script fetch; version pinned to 2.0.7 in static/htmx.min.js.
@@ -1701,6 +1724,16 @@ def settings_pop():
            Div(Div("Theme", cls="tpop-h"), *rows, cls="tpop", id="theme-pop",
                role="menu")
 
+def pane_btn(pane, label, title, extra=""):
+    """One of the collapsible-pane toggles. Every pane's toggle lives in a
+    pane that is always visible, and the JS keys off data-pane, so a
+    collapsed pane can never hide its own way back."""
+    target = "pnl-insp" if pane == "inspector" else "pnl-left"
+    return Button(icon("panel", 20), type="button", cls="theme-btn", data_pane=pane,
+                  aria_label=label, aria_expanded="true", aria_controls=target,
+                  title=title, **({"aria_keyshortcuts": extra} if extra else {}))
+
+
 def layout(f=None):
     if f is None: f = filt()
     sync_selection(f)
@@ -1711,9 +1744,8 @@ def layout(f=None):
         Div(
             Div(Span("Sieve", cls="stitle"),
                 P(S["sheet"], cls="ssub") if S["sheet"] else Div(),
-                Button(icon("panel", 20), id="insp-btn", type="button", cls="theme-btn",
-                       aria_label="Toggle file inspector", aria_expanded="true",
-                       title="Files inspector (Ctrl/⌘ + I)"),
+                pane_btn("inspector", "Toggle file inspector",
+                         "Files inspector (Ctrl/⌘ + I)", "Ctrl+I"),
                 *settings_pop(),
                 cls="pnh"),
             Div(
@@ -1740,7 +1772,12 @@ def layout(f=None):
         # ── Middle: Row list ──────────────────────────────────────────
         Div(
             Div(
-                Span(f"{cnt} of {total} rows", cls="count", id="row-count"),
+                # The toggle sits at the bar's left edge, next to the count:
+                # it names the pane to the left, and this bar (middle pane)
+                # never collapses, so it is always the way back.
+                Div(pane_btn("left", "Toggle sidebar", "Sidebar"),
+                    Span(f"{cnt} of {total} rows", cls="count", id="row-count"),
+                    cls="rgroup"),
                 Span(S["sheet"]) if S["sheet"] else Span(""),
                 cls="rbar"),
             row_list(f),
@@ -1749,7 +1786,10 @@ def layout(f=None):
         Div(cls="rh", id="rh2", role="separator", aria_orientation="vertical"),
         # ── Right: Detail ─────────────────────────────────────────────
         Div(
-            Div(Span("Details", cls="ptitle"), cls="pnh"),
+            Div(Span("Details", cls="ptitle"),
+                pane_btn("inspector", "Toggle file inspector",
+                         "Files inspector (Ctrl/⌘ + I)", "Ctrl+I"),
+                cls="pnh"),
             Div(detail_view(S["sel"]), cls="pnb", id="detail"),
             cls="pnl", style="flex:1;", id="pnl-right"),
         # ── Inspector: open files (resizable rail on the right) ────────
