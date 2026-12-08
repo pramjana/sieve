@@ -217,6 +217,9 @@ html,body{height:100%;width:100%;font-family:var(--font-ui);
 .bp{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .bp:hover{background:var(--accent2);border-color:var(--accent2)}
 .bxs{height:24px;padding:0 8px;font-size:11px}
+/* Toggled-on state for buttons that are switches (Detail fields A-Z). Same
+   surface step + hairline as the sheet tabs, so the accent stays on actions. */
+.btn.on{background:var(--raised2);border-color:var(--border2);color:var(--txt2)}
 .bc{background:transparent;border-color:var(--border);color:var(--danger)}
 .bc:hover{background:var(--raised2);border-color:var(--danger)}
 
@@ -847,6 +850,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.style.cursor = 'row-resize';
     ev.preventDefault();
   });
+  // shortcut: the height is inline style on the chips box, so a re-render of a
+  // picker (Apply, Fields A-Z) resets a dragged box to its 180px default.
+  // Upgrade by storing it in localStorage like the other pane/section state.
   document.addEventListener('mousemove', ev => {
     if (!vdrag) return;
     const max = Math.round(window.innerHeight * 0.6);
@@ -982,7 +988,7 @@ def new_state(**kw):
         df=None, all_dfs={}, sheets=[], sheet="",
         filename="", cols=[], tc="", sc="",
         dc=[], fc=[], flt={}, ft={}, search="", sel=None, error=None,
-        view_restored=False,
+        view_restored=False, sort="", sort_dir="asc", dc_az=False,
     )
     st.update(kw)
     return st
@@ -1026,7 +1032,7 @@ FILTERS_STYLE = "overflow-y:auto;flex:1;"
 FC_DEFAULT = 10  # filterable columns auto-selected on load; user picks via picker
 # Per-file/sheet saved views (explicit Save, auto-restore on upload/sheet).
 # Module constant so tests can redirect it. Structure:
-#   { filename: { sheet: {tc,sc,dc,fc,flt,ft,search,saved_at} } }
+#   { filename: { sheet: {tc,sc,dc,fc,flt,ft,search,sort,sort_dir,dc_az,saved_at} } }
 # Filename is only ever a JSON dict key, never a filesystem path.
 VIEWS_FILE = Path(__file__).resolve().parent / "saved_views.json"
 
@@ -1055,6 +1061,7 @@ def current_view():
     return {"tc": S["tc"], "sc": S["sc"], "dc": list(S["dc"]), "fc": list(S["fc"]),
             "flt": {c: sorted(v) for c, v in S["flt"].items()},
             "ft": dict(S["ft"]), "search": S["search"],
+            "sort": S["sort"], "sort_dir": S["sort_dir"], "dc_az": S["dc_az"],
             "saved_at": time.strftime("%Y-%m-%d %H:%M")}
 
 def apply_view(view, st=None):
@@ -1073,6 +1080,12 @@ def apply_view(view, st=None):
                  for c, vals in (view.get("flt") or {}).items() if c in st["fc"]}
     st["ft"] = {c: str(t) for c, t in (view.get("ft") or {}).items() if c in st["fc"] and t}
     st["search"] = str(view.get("search") or "")
+    # Views saved before sorting existed have no sort/dc_az keys: fall back to
+    # the defaults, and a sort naming a column this sheet lacks is dropped.
+    s = view.get("sort")
+    st["sort"] = s if s and s in cols else ""
+    st["sort_dir"] = view.get("sort_dir") if view.get("sort_dir") in ("asc", "desc") else "asc"
+    st["dc_az"] = bool(view.get("dc_az", False))
     st["sel"] = None
 
 _XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -1191,7 +1204,15 @@ def filt():
     for col, txt in S["ft"].items():
         if col in r.columns and txt:
             mask &= r[col].astype(str).str.lower().str.contains(txt.lower(), na=False, regex=False)
-    return r.loc[mask]
+    r = r.loc[mask]
+    # Sort the filtered rows, not the cards: one change here reaches the card
+    # list, both counts and the exports. kind="stable" keeps sheet order for
+    # ties; na_position stays "last" in both directions so blanks never jump
+    # to the top under Z → A.
+    if S["sort"] in r.columns:
+        r = r.sort_values(by=S["sort"], ascending=S["sort_dir"] != "desc",
+                          kind="stable", na_position="last")
+    return r
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1201,7 +1222,7 @@ def filt():
 # Sections open by default. The four that are pure configuration — which
 # sheet, which columns, which filters — start shut so the sidebar fits;
 # the user's own toggles are remembered in localStorage['xv-sects'].
-OPEN_BY_DEFAULT = {"File", "Title column", "Subtitle column", "Search",
+OPEN_BY_DEFAULT = {"File", "Title column", "Subtitle column", "Search", "Sort",
                    "Saved view", "Export"}
 
 
@@ -1393,6 +1414,20 @@ def sub_pick():
                *(Option(c, value=c, selected=(c==S["sc"])) for c in S["cols"]),
                name="sc", hx_post="/cfg", hx_target="#main-wrap", hx_swap="outerHTML", hx_trigger="change"))
 
+def sort_pick():
+    """Order the row cards by one column. Applies to the whole filtered list
+    before the MAX_ROWS cap, so the 500 cards shown are the sorted head."""
+    if not S["cols"]: return Div()
+    picks = dict(hx_post="/cfg", hx_target="#main-wrap", hx_swap="outerHTML",
+                 hx_trigger="change")
+    return sect("Sort",
+        Select(Option("— none —", value=""),
+               *(Option(c, value=c, selected=(c == S["sort"])) for c in S["cols"]),
+               name="sort", **picks),
+        Select(Option("A → Z", value="asc", selected=(S["sort_dir"] != "desc")),
+               Option("Z → A", value="desc", selected=(S["sort_dir"] == "desc")),
+               name="sort_dir", **picks))
+
 def search_box():
     if S["df"] is None:
         return Div()
@@ -1404,9 +1439,14 @@ def search_box():
         id="filter-form", hx_post="/apply", hx_target="#main-wrap", hx_swap="outerHTML",
     )
 
-def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=False):
+def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=False,
+                 oob=False, az_toggle=False):
     """Detail/Filter columns picker: chips + All/Clear + Apply. One
-    implementation, two call sites — they only differ in target and search."""
+    implementation, two call sites — they only differ in target and search.
+    `oob` marks the box as an out-of-band fragment, so an endpoint that only
+    swaps the pane or the filter groups can still refresh this section's
+    header count. `az_toggle` adds the Detail-fields A-Z button (detail
+    picker only)."""
     chosen = S.get(key, [])
     chips = [Label(Input(type="checkbox", name=key, value=c, checked=(c in chosen)),
                    c, cls=f"chip{' on' if c in chosen else ''}", title=c) for c in S["cols"]]
@@ -1414,6 +1454,10 @@ def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=
     search = [Input(type="search", id="fc-search", placeholder="Search columns",
                     autocomplete="off", aria_label="Search columns", cls="mb4")] \
         if with_search else []
+    az = [Button("Fields A-Z", cls=f"btn bxs{' on' if S['dc_az'] else ''}",
+                 type="button", hx_post="/cfg/detail-az", hx_target="#detail",
+                 aria_pressed="true" if S["dc_az"] else "false")] \
+        if az_toggle else []
     # Header count survives the section being shut: it is the state.
     return Div(sect(title,
         *search,
@@ -1421,6 +1465,7 @@ def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=
             Div(
                 Button("All", cls="btn bxs", data_sel="", type="button"),
                 Button("Clear", cls="btn bxs", data_clear="", type="button"),
+                *az,
                 cls="sect-actions",
             ),
             Div(*chips, cls=f"fchips{' tall' if tall else ''}", id=f"{key}-chips"),
@@ -1431,21 +1476,22 @@ def _chip_picker(title, key, box_id, hx_post, hx_target, swap=None, with_search=
             **({"hx_swap": swap} if swap else {}),
         ),
         n=f"{len(chosen)} of {len(S['cols'])}",
-    ), id=box_id)
+    ), id=box_id, **({"hx_swap_oob": "true"} if oob else {}))
 
-def detail_pick():
-    if not S["cols"]: return Div()
+def detail_pick(oob=False):
+    if not S["cols"]: return Div(id="detail-pick", **({"hx_swap_oob": "true"} if oob else {}))
     # No swap given: htmx defaults to innerHTML, as the detail endpoint
     # expects (its response is the pane's contents).
     return _chip_picker("Detail columns", "dc", "detail-pick",
-                        "/cfg/detail-cols", "#detail")
+                        "/cfg/detail-cols", "#detail", oob=oob, az_toggle=True)
 
-def filter_pick():
+def filter_pick(oob=False):
     """Filter columns picker; #fc-search narrows its chips client-side."""
-    if S["df"] is None or not S["cols"]: return Div()
+    if S["df"] is None or not S["cols"]:
+        return Div(id="filter-pick", **({"hx_swap_oob": "true"} if oob else {}))
     return _chip_picker("Filter columns", "fc", "filter-pick",
                         "/cfg/filter-cols", "#col-filters",
-                        swap="outerHTML", with_search=True)
+                        swap="outerHTML", with_search=True, oob=oob)
 
 def saved_view_section():
     """Save/Update/Forget the view for the CURRENT file+sheet; the endpoints
@@ -1617,7 +1663,7 @@ def detail_view(row_i):
                    P("That row is no longer in the filtered list"), cls="welcome")
     row = S["df"].loc[row_i]
     cells = []
-    for c in S["dc"]:
+    for c in sorted(S["dc"], key=str.casefold) if S["dc_az"] else S["dc"]:
         value = sv(row.get(c, ""))
         cells.append(Div(
             Div(Div(c, cls="lbl", title=c), Button("Copy", type="button", cls="copy-btn",
@@ -1672,7 +1718,7 @@ def layout(f=None):
                 cls="pnh"),
             Div(
                 upload(), sheets(), title_pick(), sub_pick(), search_box(),
-                detail_pick(), filter_pick(), saved_view_section(), export_section(),
+                sort_pick(), detail_pick(), filter_pick(), saved_view_section(), export_section(),
                 # Filters is the one section not built by sect(): its body
                 # #col-filters is re-rendered on its own by /cfg (OOB) and
                 # /cfg/filter-cols, so the disclosure wrapper stays OUTSIDE
@@ -1839,6 +1885,9 @@ def post(s: str):
     S["dc"] = S["cols"][:DC_DEFAULT]
     S["fc"] = S["cols"][:FC_DEFAULT]
     S["flt"] = {}; S["ft"] = {}; S["search"] = ""; S["sel"] = None
+    # A column name from the old sheet would sort nothing at all, so the sort
+    # and the field order reset with the column config.
+    S["sort"] = ""; S["sort_dir"] = "asc"; S["dc_az"] = False
     S["view_restored"] = False
     v = saved_view_for(S["filename"], s)
     if v:
@@ -1853,6 +1902,11 @@ async def post(req: Request):
         S["tc"] = form.get("tc")
     if "sc" in form:
         S["sc"] = form.get("sc") if form.get("sc") in S["cols"] else ""
+    if "sort" in form:
+        s = form.get("sort")
+        S["sort"] = s if (not s or s in S["cols"]) else ""
+    if form.get("sort_dir") in ("asc", "desc"):
+        S["sort_dir"] = form.get("sort_dir")
     # col_filters() skips the title/subtitle columns at render time, so a
     # tc/sc change must rebuild the sidebar filter groups out-of-band —
     # otherwise the new title keeps a redundant filter and the demoted
@@ -1868,7 +1922,14 @@ async def post(req: Request):
     dc_present = form.get("dc_present")
     if dc_present is not None:
         S["dc"] = form_cols(form, "dc")  # ALL checked, matched back to S["cols"]
-    return detail_view(S["sel"])
+    return (detail_view(S["sel"]), detail_pick(oob=True))
+
+@rt("/cfg/detail-az", methods=["POST"])
+def post():
+    """Order the Detail pane's fields A-Z, or back to column order. View-only:
+    S["dc"] and the export column order are untouched."""
+    S["dc_az"] = not S["dc_az"]
+    return (detail_view(S["sel"]), detail_pick(oob=True))
 
 @rt("/cfg/filter-cols", methods=["POST"])
 async def post(req: Request):
@@ -1881,7 +1942,8 @@ async def post(req: Request):
         for c in set(S["fc"]) - chosen:
             S["flt"].pop(c, None); S["ft"].pop(c, None)
         S["fc"] = [c for c in S["cols"] if c in chosen]  # stable column order
-    return Div(col_filters(), id="col-filters", style=FILTERS_STYLE)
+    return (Div(col_filters(), id="col-filters", style=FILTERS_STYLE),
+            filter_pick(oob=True))
 
 @rt("/apply", methods=["POST"])
 async def post(req: Request):
